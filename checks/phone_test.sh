@@ -98,6 +98,8 @@ adb shell "cmd notification post -t Shop codes 'Your verification code is 482913
 for _ in $(seq 1 60); do db; if python3 checks/allow_app.py chats.db check; then texted=1; break; fi; sleep 5; done
 [ "${texted:-}" ] || { python3 checks/allow_app.py chats.db show; adb shell dumpsys jobscheduler $app | head -40; fail "The notification didn't start a text"; }
 # The app lock, with a PIN.
+# Android starts the notification reader again by itself, which could be before the settings are there.
+adb shell cmd notification disallow_listener $app/$app.NoticeService; sleep 2
 adb shell am force-stop $app; settings "how=NOW;most=1;combine=1" '<boolean name="lock" value="true" /><int name="lockAfter" value="0" /><int name="dark" value="1" /><boolean name="black" value="true" />'
 adb shell locksettings set-pin 1234; adb shell cmd uimode night no; sleep 2
 unlock() { sleep 4; adb shell input text 1234; adb shell input keyevent KEYCODE_ENTER; }
