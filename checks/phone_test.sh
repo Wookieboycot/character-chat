@@ -13,6 +13,8 @@ wait_for() { for _ in $(seq 1 "$2"); do if ui | grep -q "$1"; then return; fi; s
 tap() { local b; b=$(ui | grep -o "$1=\"$2\"[^>]*bounds=\"\[[0-9,]*\]\[[0-9,]*\]\"" | head -1 | grep -o '\[.*\]' | tr -c '0-9' ' '); [ -n "$b" ] || fail "$2 isn't on the screen"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
 ram() { adb shell dumpsys meminfo $app | grep -m1 "TOTAL PSS" | awk '{print $3}'; }
 
+# The home screen of a freshly started test phone often freezes for a moment. Its message would cover the app.
+adb shell settings put global hide_error_dialogs 1; sleep 20; adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS
 adb shell am start -W -n $app/.ChatActivity
