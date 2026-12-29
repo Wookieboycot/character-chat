@@ -46,8 +46,9 @@ jobs:
       matrix:
         include:
           - { android: "35", target: google_apis, gpu: swiftshader_indirect }
-          # Android 17's test system still crashes by itself on these computers, so 16 is the newest one here.
           - { android: "36", target: google_apis, gpu: swiftshader_indirect }
+          # Without direct memory, Android 17's own screen system crashes on these computers.
+          - { android: "37.0", target: google_apis, gpu: "swiftshader_indirect -feature GLDirectMem,HasSharedSlotsHostMemoryAllocator" }
     name: phone (${{ matrix.android }})
     env: { DEBUG_ABI: x86_64 }
     steps:

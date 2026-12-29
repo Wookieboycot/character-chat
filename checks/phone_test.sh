@@ -3,8 +3,9 @@
 set -euo pipefail
 app=io.github.wookieboycot.characterchat; mkdir -p screens
 # Small copies of the pictures go in the log too.
-pictures() { for f in $(ls -v screens/*.png); do convert "$f" -resize 360x -quality 60 small.webp && echo "PICTURE $(basename "$f" .png) $(base64 -w0 small.webp)"; done; }
-trap pictures EXIT
+pictures() { for f in $(ls -v screens/*.png); do convert "$f" -resize 360x -quality 60 small.webp && echo "PICTURE $(basename "$f" .png) $(base64 -w0 small.webp)" || true; done; }
+trap 'code=$?; pictures || true; exit $code' EXIT
+trap 'echo "stopped at line $LINENO: $BASH_COMMAND"' ERR
 shot() { adb exec-out screencap -p > "screens/$1.png"; }
 ui() { adb shell uiautomator dump /data/local/tmp/ui.xml > /dev/null 2>&1 || true; adb shell cat /data/local/tmp/ui.xml; }
 fail() { shot failed; ui > screens/failed.xml || true; adb logcat -d -t 2000 > screens/log.txt
@@ -22,7 +23,7 @@ find() { for _ in 1 2 3 4 5 6 7 8; do if ui | grep -qE "$1=\"$2\""; then return;
 ram() { adb shell dumpsys meminfo $app | grep -m1 "TOTAL PSS" | awk '{print $3}'; }
 
 # The home screen of a freshly started test phone often freezes for a moment. Its message would cover the app.
-adb shell settings put global hide_error_dialogs 1; sleep 20
+adb shell settings put global hide_error_dialogs 1; adb shell cmd overlay enable com.android.internal.systemui.navbar.threebutton || true; sleep 20
 for _ in $(seq 1 60); do if adb shell ls /sdcard/Download > /dev/null 2>&1 && adb shell pm path android > /dev/null 2>&1; then break; fi; sleep 3; done; sleep 10; adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
 echo "system starts before the app: $(adb shell getprop sys.system_server.start_count)"; adb logcat -b crash -d | cut -c1-240 | head -40
 adb install -r app/build/outputs/apk/debug/app-debug.apk
@@ -39,7 +40,7 @@ adb shell am force-stop $app
 adb push tiny.gguf /data/local/tmp/tiny.gguf > /dev/null; adb shell chmod 644 /data/local/tmp/tiny.gguf
 adb shell run-as $app sh -c "'mkdir -p no_backup/models && cp /data/local/tmp/tiny.gguf no_backup/models/qwen-4b.gguf'"
 settings "how=NOW;most=1;combine=1"
-adb shell cmd connectivity airplane-mode enable
+adb shell cmd connectivity airplane-mode enable || echo "(no airplane mode here)"
 open_app; wait_for Chats 20; tap content-desc "Mia[^\"]*"; wait_for "resting until you text" 30
 tap class android.widget.EditText; sleep 1; adb shell input text "hey%sare%syou%sup"
 tap content-desc Send; wait_for '"online"' 90; sleep 1; back; shot 2-chat
