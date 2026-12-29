@@ -20,7 +20,6 @@ class App : Application() {
     lateinit var lock: Lock; private set
     lateinit var voice: Voice; private set
     private val paint = java.util.WeakHashMap<Activity, String>() // the colors that each open screen was made with
-    private var repainted = 0L
     val main = Handler(Looper.getMainLooper())
     private val listeners = LinkedHashSet<() -> Unit>()
     private var started = 0
@@ -54,16 +53,9 @@ class App : Application() {
         })
     }
 
-    private fun colors(c: android.content.Context): String {
-        val night = c.resources.configuration.uiMode and android.content.res.Configuration.UI_MODE_NIGHT_MASK == android.content.res.Configuration.UI_MODE_NIGHT_YES
-        return "$night ${night && prefs.black}"
-    }
-    /** A screen that waited behind another one while the colors changed is made again. The pause makes sure this can't go round in circles. */
-    private fun repaint(a: Activity) {
-        val now = android.os.SystemClock.elapsedRealtime()
-        if (paint[a] == null || paint[a] == colors(this) || now - repainted < 1500) return
-        repainted = now; a.recreate()
-    }
+    private fun colors(c: android.content.Context) = Look.isDark(c).let { "$it ${it && prefs.black}" }
+    /** A screen that waited behind another one while the colors changed is made again. */
+    private fun repaint(a: Activity) { val now = colors(a); if ((paint[a] ?: return) != now) { paint[a] = now; a.recreate() } }
 
     private val tell = Runnable { listeners.toList().forEach { it() } }
     /** Can be called from any thread. Several calls in a row reach the screen as one. */

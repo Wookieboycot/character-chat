@@ -23,7 +23,7 @@ const val FILL = ViewGroup.LayoutParams.MATCH_PARENT
 const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 
 class Look(c: Context, tint: Int = 0) {
-    val dark = c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
+    val dark = isDark(c)
     private fun pick(light: String, night: String) = Color.parseColor(if (dark) night else light)
     val page = pick("#FFFFFF", if (c.app.prefs.black) "#000000" else "#0F1517")
     val text = pick("#172023", "#E8EEF0")
@@ -35,6 +35,11 @@ class Look(c: Context, tint: Int = 0) {
     val warn = pick("#FFF0D9", "#3B2E17")
     val warnText = pick("#6B4300", "#F3D19A")
     val bad = pick("#B3261E", "#FF9A92")
+
+    companion object {
+        /** The person's own choice counts right away. Android can need a moment to pass it on. */
+        fun isDark(c: Context) = when (c.app.prefs.dark) { 1 -> true; 2 -> false; else -> c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES }
+    }
 }
 
 fun Context.dp(v: Number) = (v.toFloat() * resources.displayMetrics.density + 0.5f).toInt()
