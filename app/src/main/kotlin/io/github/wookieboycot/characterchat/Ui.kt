@@ -258,6 +258,7 @@ fun Activity.show(root: View, look: Look) {
         v.setPadding(s.left, s.top, s.right, s.bottom)
         WindowInsets.CONSUMED
     }
+    window.setBackgroundDrawable(android.graphics.drawable.ColorDrawable(look.page))
     setContentView(root)
     val light = WindowInsetsController.APPEARANCE_LIGHT_STATUS_BARS or WindowInsetsController.APPEARANCE_LIGHT_NAVIGATION_BARS
     window.insetsController?.setSystemBarsAppearance(if (look.dark) 0 else light, light)

@@ -4,7 +4,7 @@ An Android app for texting with AI characters. The AI runs on your phone, so cha
 
 - Chats never leave your phone. The app only connects to download a model and to look for updates.
 - An Offline switch blocks both, and Settings lists every connection that the app has made.
-- Needs Android 13 and a phone from about 2021 or later, with 8 GB of RAM for the small model or 16 GB for the big one.
+- Needs Android 14 and a phone from about 2021 or later, with 8 GB of RAM for the small model or 16 GB for the big one.
 
 ## Models
 

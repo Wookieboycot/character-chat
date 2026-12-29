@@ -10,7 +10,7 @@ android {
     ndkVersion = "28.2.13676358"
     defaultConfig {
         applicationId = "io.github.wookieboycot.characterchat"
-        minSdk = 33
+        minSdk = 34
         targetSdk = 36
         versionCode = major * 10000 + minor * 100 + patch
         versionName = version

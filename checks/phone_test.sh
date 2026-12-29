@@ -10,7 +10,7 @@ ui() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true; adb s
 fail() { shot failed; ui > screens/failed.xml || true; adb logcat -d -t 2000 > screens/log.txt
   echo "FAILED: $1"; ui | grep -oE '(text|content-desc)="[^"]+"' | head -60; grep -E "AndroidRuntime: [^>DUCL]|E AndroidRuntime|Process: io" screens/log.txt | tail -40; exit 1; }
 wait_for() { for _ in $(seq 1 "$2"); do if ui | grep -q "$1"; then return; fi; sleep 1; done; fail "$1 never showed up"; }
-tap() { local b; b=$(ui | grep -oE "$1=\"$2\"[^>]*bounds=\"\[[0-9,]*\]\[[0-9,]*\]\"" | head -1 | grep -o '\[.*\]' | tr -c '0-9' ' '); [ -n "$b" ] || fail "$2 isn't on the screen"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
+tap() { local b; b=$(ui | grep -oE "$1=\"$2\"[^>]*bounds=\"\[[0-9,]*\]\[[0-9,]*\]\"" | head -1 | grep -o '\[.*\]' | tr -c '0-9' ' ' || true); [ -n "$b" ] || fail "$2 isn't on the screen"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
 # Scrolls down until something is on the screen.
 find() { for _ in 1 2 3 4 5 6 7 8; do if ui | grep -qE "$1=\"$2\""; then return; fi; adb shell input swipe 500 1900 500 1300 250; sleep 1; done; fail "$2 is nowhere on the page"; }
 ram() { adb shell dumpsys meminfo $app | grep -m1 "TOTAL PSS" | awk '{print $3}'; }
@@ -32,7 +32,7 @@ adb push tiny.gguf /data/local/tmp/tiny.gguf > /dev/null; adb shell chmod 644 /d
 adb shell run-as $app sh -c "'mkdir -p no_backup/models && cp /data/local/tmp/tiny.gguf no_backup/models/qwen-4b.gguf'"
 settings "how=NOW;most=1;combine=1"
 adb shell cmd connectivity airplane-mode enable
-open_app; tap content-desc "Mia[^\"]*"; wait_for "resting until you text" 30
+open_app; wait_for Chats 20; tap content-desc "Mia[^\"]*"; wait_for "resting until you text" 30
 tap class android.widget.EditText; sleep 1; adb shell input text "hey%sare%syou%sup"
 tap content-desc Send; wait_for '"online"' 90; sleep 1; back; shot 2-chat
 loaded=$(ram)
@@ -50,7 +50,7 @@ back; back; wait_for "Captain Rye" 15
 tap class android.widget.EditText; sleep 1; adb shell input text "ahoy"; tap content-desc Send; wait_for "will reply around" 20; back; shot 8-waiting
 back; wait_for "Chats" 15; shot 9-inbox
 tap content-desc Settings; wait_for "AI model" 15; shot 10-settings; back
-adb shell cmd uimode night yes; sleep 3; tap content-desc "Mia[^\"]*"; wait_for "Mia" 15; shot 11-dark
+adb shell cmd uimode night yes; sleep 4; wait_for Chats 20; tap content-desc "Mia[^\"]*"; wait_for "Mia" 15; shot 11-dark
 
 adb shell input keyevent KEYCODE_HOME; sleep 6
 after=$(ram); echo "RAM: $loaded KB loaded, $after KB after leaving"
@@ -58,7 +58,7 @@ after=$(ram); echo "RAM: $loaded KB loaded, $after KB after leaving"
 
 # A reply that is due while the app is closed and its process is gone.
 adb shell am force-stop $app; settings "how=DELAY;from=1;to=1;most=1;combine=1"
-open_app; tap content-desc "Mia[^\"]*"; wait_for "Mia" 15; tap class android.widget.EditText; sleep 1; adb shell input text "text%sme%slater"; tap content-desc Send; wait_for "will reply around" 20
+open_app; wait_for Chats 20; tap content-desc "Mia[^\"]*"; wait_for "Mia" 15; tap class android.widget.EditText; sleep 1; adb shell input text "text%sme%slater"; tap content-desc Send; wait_for "will reply around" 20
 adb shell input keyevent KEYCODE_HOME; sleep 3; adb shell am kill $app; sleep 1
 adb shell pidof $app > /dev/null && echo "(Android kept the app in memory)"
 for _ in $(seq 1 50); do if adb shell dumpsys notification --noredact | grep -q "android.title=String (Mia)"; then found=1; break; fi; sleep 5; done
