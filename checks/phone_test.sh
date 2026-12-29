@@ -2,9 +2,13 @@
 # Uses the app on a test phone: writes a text, waits for the reply, and checks that the memory is given back.
 set -euo pipefail
 app=io.github.wookieboycot.characterchat; mkdir -p screens
+# Small copies of the pictures go in the log too.
+pictures() { for f in screens/*.png; do convert "$f" -resize 360x -quality 60 small.webp && echo "PICTURE $(basename "$f" .png) $(base64 -w0 small.webp)"; done; }
+trap pictures EXIT
 shot() { adb exec-out screencap -p > "screens/$1.png"; }
 ui() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml; }
-fail() { shot failed; ui > screens/failed.xml || true; adb logcat -d -t 2000 > screens/log.txt; echo "FAILED: $1"; exit 1; }
+fail() { shot failed; ui > screens/failed.xml || true; adb logcat -d -t 2000 > screens/log.txt
+  echo "FAILED: $1"; ui | grep -oE '(text|content-desc)="[^"]+"' | head -40; grep -E "AndroidRuntime|characterchat" screens/log.txt | tail -40; exit 1; }
 wait_for() { for _ in $(seq 1 "$2"); do if ui | grep -q "$1"; then return; fi; sleep 1; done; fail "$1 never showed up"; }
 tap() { local b; b=$(ui | grep -o "$1=\"$2\"[^>]*bounds=\"\[[0-9,]*\]\[[0-9,]*\]\"" | head -1 | grep -o '\[.*\]' | tr -c '0-9' ' '); [ -n "$b" ] || fail "$2 isn't on the screen"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
 ram() { adb shell dumpsys meminfo $app | grep -m1 "TOTAL PSS" | awk '{print $3}'; }
