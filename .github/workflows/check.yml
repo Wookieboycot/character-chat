@@ -47,7 +47,7 @@ jobs:
       - run: gradle --no-daemon assembleDebug
       - run: |
           pip install --quiet numpy
-          sudo apt-get install -yqq imagemagick webp > /dev/null
+          sudo apt-get update -qq && sudo apt-get install -yqq imagemagick webp > /dev/null
           python3 checks/make_tiny_model.py third_party/llama.cpp/models/ggml-vocab-qwen35.gguf tiny.gguf
           echo 'KERNEL=="kvm", GROUP="kvm", MODE="0666", OPTIONS+="static_node=kvm"' | sudo tee /etc/udev/rules.d/99-kvm.rules
           sudo udevadm control --reload-rules && sudo udevadm trigger --name-match=kvm
