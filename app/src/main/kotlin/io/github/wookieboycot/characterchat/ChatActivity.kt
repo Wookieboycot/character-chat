@@ -43,6 +43,10 @@ class ChatActivity : Activity() {
     private lateinit var learned: LinearLayout
     private var fresh = emptyList<Note>()
     private var answering: Message? = null
+    private var mic: ImageButton? = null
+    private var before = "" // what was typed before speaking
+    private val listener = Listener(this, { t -> input.setText((before + " " + t).trim()); input.setSelection(input.text.length) }, { e -> mic?.setColorFilter(look.soft); if (e != null && !isDestroyed) tell(e) })
+    private var heard = -1L // the newest text that was read aloud
     private val clock = object : Runnable { override fun run() { update(); app.main.postDelayed(this, 20_000) } }
     private val rows = Rows()
     private val refresh = { update() }
@@ -99,7 +103,9 @@ class ChatActivity : Activity() {
             addView(banner, lp(FILL, WRAP, left = dp(12), right = dp(12), top = dp(6)))
             addView(row(context).apply {
                 gravity = Gravity.BOTTOM; setPadding(dp(12), dp(6), dp(12), dp(10))
-                addView(input, lp(0, WRAP, 1f)); addView(send, lp(dp(48), dp(48), left = dp(8)))
+                addView(input, lp(0, WRAP, 1f))
+                if (Listener.possible(this@ChatActivity)) mic = icon(R.drawable.ic_mic, "Speak", look.soft) { listen() }.also { addView(it, lp(dp(44), dp(48), left = dp(4))) }
+                addView(send, lp(dp(48), dp(48), left = dp(8)))
             })
         }, look)
     }
@@ -117,7 +123,7 @@ class ChatActivity : Activity() {
         app.listen(refresh); clock.run()
         app.updater.checkQuietly()
     }
-    override fun onStop() { super.onStop(); app.ignore(refresh); app.main.removeCallbacks(clock) }
+    override fun onStop() { super.onStop(); listener.end(null); app.ignore(refresh); app.main.removeCallbacks(clock) }
 
     override fun onNewIntent(i: Intent) {
         super.onNewIntent(i)
@@ -136,19 +142,21 @@ class ChatActivity : Activity() {
     }
 
     private fun update() {
+        if (!app.lock.open) return
         val old = person
         person = app.store.person(person.id) ?: return finish()
         if (person.color != old.color || person.lettering != old.lettering || person.bubble != old.bubble) return recreate()
         nameView.text = person.name
-        val key = person.name + person.face
-        if (faceHolder.tag != key) { faceHolder.tag = key; faceHolder.removeAllViews(); faceHolder.addView(face(person, 42), lp(dp(42), dp(42))) }
-        back.show(if (person.background.file.isNotEmpty()) person.background else app.prefs.background) { rows.notifyDataSetChanged() }
+        val messages = app.store.messages(person.id)
+        val mood = if (person.glow) Mood.of(messages.filter { !it.fromMe }.map { it.text }) else null
+        val key = person.name + person.face + mood
+        if (faceHolder.tag != key) { faceHolder.tag = key; faceHolder.removeAllViews(); faceHolder.addView(glowing(person, 42, mood)); faceHolder.contentDescription = mood?.let { "Seems ${it.label}" } }
+        back.show(Scenes.now(app, person)) { rows.notifyDataSetChanged() }
         val s = app.brain.state
         val now = app.brain.status(person)
         status.text = now.text + if (now.canHurry) " · tap to hurry" else ""
         status.setTextColor(if (now.canHurry) look.accent else look.soft)
         if (now.canHurry) status.setOnClickListener { ask() } else { status.setOnClickListener(null); status.isClickable = false }
-        val messages = app.store.messages(person.id)
         val stuck = person.answered < (messages.lastOrNull { it.fromMe }?.id ?: 0)
         val (text, tap) = when {
             s is BrainState.Problem && stuck -> s.why to { app.brain.clearProblem(); ask(true) }
@@ -160,6 +168,9 @@ class ChatActivity : Activity() {
         val new = app.store.notes(person.id).filter { it.fresh }
         if (new != fresh) { fresh = new; showLearned() }
         rows.set(messages, app.brain.writingAs == person.id && s is BrainState.Writing)
+        val newest = messages.lastOrNull()?.id ?: 0
+        if (person.reads && heard >= 0) for (m in messages.filter { !it.fromMe && it.id > heard }) app.voice.say(person, m.text, true)
+        heard = newest
         app.store.seen(person.id)
         getSystemService(NotificationManager::class.java).cancel(Brain.REPLY_NOTE + person.id.toInt())
     }
@@ -217,16 +228,24 @@ class ChatActivity : Activity() {
         app.brain.poke()
     }
 
+    private fun listen() {
+        if (listener.on) return listener.finish()
+        if (!Phone.has(this, Manifest.permission.RECORD_AUDIO)) return requestPermissions(arrayOf(Manifest.permission.RECORD_AUDIO), 2)
+        before = input.text.toString(); mic?.setColorFilter(look.accent); app.voice.stop(); listener.start()
+    }
+    override fun onRequestPermissionsResult(code: Int, names: Array<out String>, results: IntArray) { if (code == 2 && results.firstOrNull() == PackageManager.PERMISSION_GRANTED) listen() }
+
     private fun ask(force: Boolean = false) { if (app.brain.modelFor(person) != null) app.brain.reply(person.id, force) }
 
     private fun menu(m: Message) {
-        val names = mutableListOf("React", "Reply", "Copy", "Edit", "Delete")
+        val names = mutableListOf("React", "Reply", "Copy", "Read aloud", "Edit", "Delete")
         if (app.brain.modelFor(person) != null) names += "Get a new reply"
         AlertDialog.Builder(this).setItems(names.toTypedArray()) { _, i ->
             when (names[i]) {
                 "React" -> AlertDialog.Builder(this).setItems(REACTIONS) { _, r -> react(m, REACTIONS[r]) }.show()
                 "Reply" -> answer(m)
                 "Copy" -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Text", m.text))
+                "Read aloud" -> app.voice.say(person, m.text) { if (!isDestroyed) tell(NO_VOICE) }
                 "Edit" -> edit(m)
                 "Delete" -> { app.store.delete(m.id); update() }
                 else -> again(m)
@@ -380,6 +399,7 @@ class ChatActivity : Activity() {
     }
 
     companion object {
+        const val NO_VOICE = "Your phone has no offline voice for your language yet. You can get one in the phone's settings, under Text-to-speech."
         private val REACTIONS = arrayOf("❤️", "👍", "👎", "😂", "😮", "😢")
         fun intent(c: android.content.Context, person: Long): Intent = Intent(c, ChatActivity::class.java).putExtra("person", person).setData(android.net.Uri.parse("chat:$person")).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
     }

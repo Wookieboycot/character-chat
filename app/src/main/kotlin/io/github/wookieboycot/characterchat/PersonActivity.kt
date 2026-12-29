@@ -45,6 +45,20 @@ class PersonActivity : Activity() {
             }.show()
         }
 
+        form.title("Voice", "Read by your phone's own voice app, only with voices that work offline.")
+        form.link("Voice", { if (p.voice.isEmpty()) "Your phone's normal voice" else "Their own" }) { app.voice.choices { all ->
+            if (isDestroyed) return@choices
+            if (all.isEmpty()) return@choices tell(ChatActivity.NO_VOICE)
+            fun hear() = app.voice.say(p, "Hey, it's ${p.name}. How does this sound?")
+            android.app.AlertDialog.Builder(this).setTitle("Tap to hear one").setSingleChoiceItems((listOf("Your phone's normal voice") + all.map { it.second }).toTypedArray(), all.indexOfFirst { it.first == p.voice } + 1) { _, i ->
+                change { copy(voice = if (i == 0) "" else all[i - 1].first) }; form.refresh(); hear()
+            }.setPositiveButton("Done", null).show()
+        } }
+        form.slider("Pitch", 10, { if (it < 4) "low" else if (it > 6) "high" else "normal" }, { p.pitch }) { n -> change { copy(pitch = n) } }
+        form.slider("Speed", 10, { if (it < 4) "slow" else if (it > 6) "fast" else "normal" }, { p.speed }) { n -> change { copy(speed = n) } }
+        form.link("Hear it") { app.voice.say(p, "Hey, it's ${p.name}. How does this sound?") { if (!isDestroyed) tell(ChatActivity.NO_VOICE) } }
+        form.switch("Read new texts aloud", "Only while their chat is open", { p.reads }) { change { copy(reads = it) } }
+
         form.title("Who they are")
         about = form.field("Personality", p.about, 6)
         style = form.field("How they talk", p.style, 3, "For example: lots of slang, no capitals")

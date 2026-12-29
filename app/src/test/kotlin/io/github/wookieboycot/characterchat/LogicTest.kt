@@ -315,4 +315,19 @@ class LogicTest {
         assertEquals(null, Steps.today(note, 11, 20).first) // switched off in between
         assertEquals(null, Steps.today(note, 20, 9000).first)
     }
+
+    @Test fun changingBackgrounds() {
+        fun b(n: Int) = Background("%08d-0000-0000-0000-000000000000.webp".format(n))
+        val main = b(1).copy(dim = 50)
+        val sc = mapOf(Scene.NIGHT to b(2), Scene.RAIN to b(3))
+        fun f(h: Int = 12, w: String? = null, day: Long = 0, extra: List<Background> = emptyList()) = Scenes.pick(main, sc, extra, h, day, w).file.take(8).toInt()
+        assertEquals(1, f()); assertEquals(2, f(23)); assertEquals(2, f(5)); assertEquals(3, f(23, "40°F and light rain, high 45°F")); assertEquals(1, f(12, "40°F and cloudy, with rain later")); assertEquals(1, f(12, "snow"))
+        assertEquals(listOf(1, 4, 1), (0L..2L).map { f(day = it, extra = listOf(b(4))) }); assertEquals(50, Scenes.pick(main, sc, emptyList(), 23, 0, null).dim)
+        assertEquals(sc, Scenes.load(Scenes.save(sc))); assertEquals(emptyMap<Scene, Background>(), Scenes.load("")); assertEquals(emptyList<Background>(), Scenes.loadList(""))
+    }
+
+    @Test fun moods() {
+        assertEquals(Mood.HAPPY, Mood.of(listOf("ok", "haha that's awesome"))); assertEquals(Mood.SAD, Mood.of(listOf("i'm so sorry, that sucks 😢"))); assertEquals(null, Mood.of(listOf("i'm at work until nine"))); assertEquals(null, Mood.of(emptyList()))
+        assertEquals("ok see you there", Voice.spoken("ok 😂 *see* you there ❤️"))
+    }
 }

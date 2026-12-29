@@ -63,6 +63,15 @@ class LookActivity : Activity() {
         more.slider("Blur", 40, { if (it == 0) "none" else "$it" }, { p.background.blur }) { n -> change { copy(background = background.copy(blur = n)) } }
         more.link("Use it for everyone without their own") { app.prefs.background = p.background; app.changed(); tell("Characters without their own background now use this one.") }
         more.link("Remove the picture") { change { copy(background = Background()) }; found = emptyList(); refresh() }
+        form.title("Other backgrounds", "These take over when it's their time. Dim and blur stay the same.")
+        for (s in Scene.entries) form.link(s.label, { if (s in p.scenes) "Has its own picture" else if (s == Scene.NIGHT) "Not set. From 8 PM to 6 AM" else "Not set. Uses the weather from Settings" }) {
+            if (s !in p.scenes) pick(10 + s.ordinal) else android.app.AlertDialog.Builder(this).setItems(arrayOf("Change the picture", "Remove it")) { _, i -> if (i == 0) pick(10 + s.ordinal) else { change { copy(scenes = scenes - s) }; refresh() } }.show()
+        }
+        form.link("A different picture each day", { if (p.extra.isEmpty()) "Add pictures that take turns with the main one" else "${p.extra.size} more. Tap to add or remove" }) {
+            if (p.extra.isEmpty()) pick(2) else android.app.AlertDialog.Builder(this).setItems(arrayOf("Add a picture", "Remove the last one", "Remove all")) { _, i -> if (i == 0) pick(2) else { change { copy(extra = if (i == 1) extra.dropLast(1) else emptyList()) }; refresh() } }.show()
+        }
+        form.title("Mood")
+        form.switch("Mood glow", "A color around their picture that follows how their last texts sound", { p.glow }) { change { copy(glow = it) } }
         form.onRefresh { sliders.visibility = if (p.background.file.isEmpty()) View.GONE else View.VISIBLE; more.refresh() }
         show(column(this).apply {
             addView(row(context).apply {
@@ -81,6 +90,8 @@ class LookActivity : Activity() {
         p = (app.store.person(p.id) ?: return).how(); app.store.save(p); app.changed()
         if (p.color != old) recreate() else draw()
     }
+
+    private fun pick(code: Int) = startActivityForResult(Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*"), code)
 
     private fun refresh() { form.refresh(); draw() }
 
@@ -110,7 +121,7 @@ class LookActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
-        app.pictures.add(data?.data ?: return, 2400) { n -> if (n == null) tell("That picture couldn't be opened.") else { change { copy(background = Background(n)) }; refresh(); suggest() } }
+        app.pictures.add(data?.data ?: return, 2400) { n -> if (n == null) tell("That picture couldn't be opened.") else { change { when (code) { 1 -> copy(background = Background(n)); 2 -> copy(extra = extra + Background(n)); else -> copy(scenes = scenes + (Scene.entries[code - 10] to Background(n))) } }; refresh(); if (code == 1) suggest() } }
     }
 
     companion object { fun intent(c: Context, person: Long): Intent = Intent(c, LookActivity::class.java).putExtra("person", person) }

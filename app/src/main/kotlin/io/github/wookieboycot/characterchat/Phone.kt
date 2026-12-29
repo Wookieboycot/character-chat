@@ -39,7 +39,9 @@ class NoticeService : NotificationListenerService() {
         val wanted = app.store.people().filter { from in it.aware.apps }
         if (wanted.isEmpty() || !s.isClearable || s.notification.flags and Notification.FLAG_GROUP_SUMMARY != 0) return
         if (s.notification.category in listOf(Notification.CATEGORY_TRANSPORT, Notification.CATEGORY_SERVICE, Notification.CATEGORY_PROGRESS, Notification.CATEGORY_SYSTEM)) return
-        if (title.isBlank() && text.isBlank() || Around.hasCode("$title $text")) return
+        // Android 15 and newer hide sign-in codes themselves, and what is left says nothing.
+        val hidden = android.content.res.Resources.getSystem().run { getIdentifier("redacted_notification_message", "string", "android").let { if (it == 0) null else getString(it) } }
+        if (title.isBlank() && text.isBlank() || text == hidden && hidden.isNotEmpty() || Around.hasCode("$title $text")) return
         val now = System.currentTimeMillis()
         for (p in wanted) {
             val rule = p.aware.apps.getValue(from)
@@ -56,6 +58,17 @@ object Phone {
     fun canRead(c: Context) = c.getSystemService(NotificationManager::class.java).isNotificationListenerAccessGranted(listener(c))
     fun has(c: Context, permission: String) = c.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
     fun label(c: Context, app: String): String = runCatching { c.packageManager.run { getApplicationLabel(getApplicationInfo(app, 0)).toString() } }.getOrDefault(app)
+    fun canSeeOpenApp(c: Context) = c.getSystemService(android.app.AppOpsManager::class.java).checkOpNoThrow(android.app.AppOpsManager.OPSTR_GET_USAGE_STATS, android.os.Process.myUid(), c.packageName) == android.app.AppOpsManager.MODE_ALLOWED
+    /** Whether one of the chosen games is on the screen right now. */
+    fun playing(app: App): Boolean {
+        val games = app.prefs.games
+        if (games.isEmpty() || !canSeeOpenApp(app) || !app.getSystemService(android.os.PowerManager::class.java).isInteractive) return false
+        val now = System.currentTimeMillis()
+        val all = app.getSystemService(android.app.usage.UsageStatsManager::class.java).queryEvents(now - 6 * 3600_000L, now) ?: return false
+        val e = android.app.usage.UsageEvents.Event(); var last = ""
+        while (all.getNextEvent(e)) if (e.eventType == android.app.usage.UsageEvents.Event.ACTIVITY_RESUMED) last = e.packageName
+        return last in games
+    }
     /** The apps that have an icon on the home screen, by name. */
     fun apps(c: Context): List<Pair<String, String>> = c.packageManager.queryIntentActivities(Intent(Intent.ACTION_MAIN).addCategory(Intent.CATEGORY_LAUNCHER), 0)
         .map { it.activityInfo.packageName to it.loadLabel(c.packageManager).toString() }.filter { it.first != c.packageName }.distinctBy { it.first }.sortedBy { it.second.lowercase() }

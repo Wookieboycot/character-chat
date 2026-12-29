@@ -25,7 +25,7 @@ const val WRAP = ViewGroup.LayoutParams.WRAP_CONTENT
 class Look(c: Context, tint: Int = 0) {
     val dark = c.resources.configuration.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
     private fun pick(light: String, night: String) = Color.parseColor(if (dark) night else light)
-    val page = pick("#FFFFFF", "#0F1517")
+    val page = pick("#FFFFFF", if (c.app.prefs.black) "#000000" else "#0F1517")
     val text = pick("#172023", "#E8EEF0")
     val soft = pick("#5E6C71", "#93A2A8")
     val theirs = pick("#E9EEF0", "#222D31")
@@ -74,6 +74,18 @@ fun Context.face(p: Person, size: Int): View {
         scaleType = android.widget.ImageView.ScaleType.CENTER_CROP; background = round(p.color, size); clipToOutline = true
         importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
         app.pictures.load(p.face) { b -> if (b != null) setImageBitmap(b) }
+    }
+}
+
+/** The picture with a soft ring of color around it that shows the mood. */
+fun Context.glowing(p: Person, size: Int, mood: Mood?): View {
+    val f = face(p, size); val edge = dp(7)
+    return android.widget.FrameLayout(this).apply {
+        setPadding(edge, edge, edge, edge); addView(f, android.widget.FrameLayout.LayoutParams(dp(size), dp(size)))
+        if (mood != null) background = GradientDrawable(GradientDrawable.Orientation.TOP_BOTTOM, intArrayOf(mood.color, mood.color, mood.color and 0xFFFFFF)).apply {
+            shape = GradientDrawable.OVAL; gradientType = GradientDrawable.RADIAL_GRADIENT; gradientRadius = dp(size / 2 + 7).toFloat()
+            setColors(intArrayOf(mood.color, mood.color, mood.color and 0xFFFFFF), floatArrayOf(0f, 0.82f, 1f))
+        }
     }
 }
 

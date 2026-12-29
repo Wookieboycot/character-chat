@@ -17,6 +17,8 @@ class App : Application() {
     lateinit var updater: Updater; private set
     lateinit var pictures: Pictures; private set
     lateinit var weather: Weather; private set
+    lateinit var lock: Lock; private set
+    lateinit var voice: Voice; private set
     val main = Handler(Looper.getMainLooper())
     private val listeners = LinkedHashSet<() -> Unit>()
     private var started = 0
@@ -25,7 +27,8 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this); store = Store(this); net = Net(store, prefs)
-        pictures = Pictures(this); downloads = Downloads(this); weather = Weather(this); brain = Brain(this).apply { checkLastEnd() }; updater = Updater(this)
+        pictures = Pictures(this); downloads = Downloads(this); weather = Weather(this); lock = Lock(this); voice = Voice(this); brain = Brain(this).apply { checkLastEnd() }; updater = Updater(this)
+        prefs.applyDark(this)
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel(WORK, "Working in the background", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(REPLIES, "Replies", NotificationManager.IMPORTANCE_HIGH),
@@ -34,10 +37,14 @@ class App : Application() {
             override fun onReceive(c: android.content.Context, i: android.content.Intent) { brain.settle(); changed() }
         }, android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), RECEIVER_NOT_EXPORTED)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
-            override fun onActivityStarted(a: Activity) { if (started++ == 0) brain.settle() }
-            override fun onActivityStopped(a: Activity) { if (--started == 0) brain.settle() }
+            override fun onActivityStarted(a: Activity) { 
+                if (started++ == 0) { lock.coming(); brain.settle() }
+                a.setRecentsScreenshotEnabled(!prefs.lock)
+                if (!lock.open && a !is LockActivity) { a.window.decorView.alpha = 0f; a.startActivity(android.content.Intent(a, LockActivity::class.java)) }
+            }
+            override fun onActivityStopped(a: Activity) { if (--started == 0) { lock.leaving(); voice.stop(); brain.settle() } }
             override fun onActivityCreated(a: Activity, b: Bundle?) {}
-            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityResumed(a: Activity) { if (lock.open) a.window.decorView.alpha = 1f }
             override fun onActivityPaused(a: Activity) {}
             override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
             override fun onActivityDestroyed(a: Activity) {}

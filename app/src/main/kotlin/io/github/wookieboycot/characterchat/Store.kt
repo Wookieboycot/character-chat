@@ -29,12 +29,15 @@ data class Person(
     val timing: Timing? = null, val saverTiming: Timing? = null, val quiet: Quiet? = null, val knowsTime: Boolean = false, val model: String = "",
     val pinned: Boolean = false, val answered: Long = 0, val seen: Long = 0, val learned: Long = 0, val learns: Boolean = true,
     val aware: Aware = Aware(), val birthday: String = "",
+    val scenes: Map<Scene, Background> = emptyMap(), val extra: List<Background> = emptyList(), val glow: Boolean = true,
+    val voice: String = "", val pitch: Int = 5, val speed: Int = 5, val reads: Boolean = false,
 ) {
     val persona get() = Persona(name, about, story, style, long)
     /** What goes in the "more" column. New settings can be added without changing the database. */
     fun more(): String = JSONObject().put("story", story).put("style", style).put("long", long).put("creative", creative).put("color", color).put("bubble", bubble.name)
         .put("lettering", lettering.name).put("face", face).put("background", background.save()).put("timing", timing?.save() ?: "").put("saverTiming", saverTiming?.save() ?: "")
-        .put("quiet", quiet?.save() ?: "").put("knowsTime", knowsTime).put("model", model).put("learns", learns).put("aware", aware.save()).put("birthday", birthday).toString()
+        .put("quiet", quiet?.save() ?: "").put("knowsTime", knowsTime).put("model", model).put("learns", learns).put("aware", aware.save()).put("birthday", birthday)
+        .put("scenes", Scenes.save(scenes)).put("extra", extra.joinToString("|") { it.save() }).put("glow", glow).put("voice", voice).put("pitch", pitch).put("speed", speed).put("reads", reads).toString()
 }
 
 data class Message(val id: Long, val person: Long, val fromMe: Boolean, val text: String, val time: Long, val reaction: String = "", val answers: Long = 0)
@@ -144,6 +147,8 @@ class Store(private val context: Context) : SQLiteOpenHelper(context, FILE, null
             Timing.load(j.optString("timing")), Timing.load(j.optString("saverTiming")), Quiet.load(j.optString("quiet")), j.optBoolean("knowsTime"), j.optString("model"),
             getInt(4) == 1, getLong(5), getLong(6), getLong(8), j.optBoolean("learns", true),
             Aware.load(j.optString("aware")), j.optString("birthday").takeIf { Regex("([1-9]|1[0-2])-([1-9]|[12]\\d|3[01])").matches(it) } ?: "",
+            Scenes.load(j.optString("scenes")), Scenes.loadList(j.optString("extra")), j.optBoolean("glow", true),
+            j.optString("voice"), j.optInt("pitch", 5).coerceIn(0, 10), j.optInt("speed", 5).coerceIn(0, 10), j.optBoolean("reads"),
         )
     }
 

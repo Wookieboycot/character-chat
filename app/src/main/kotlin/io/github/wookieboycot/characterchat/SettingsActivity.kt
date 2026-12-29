@@ -39,6 +39,20 @@ class SettingsActivity : Activity() {
         form.switch("Lighter model while the app is closed", "Uses Qwen3.5 4B for replies in the background, when it's on your phone. Android gives a closed app about half the memory, so Stheno 8B can be slow there", { app.prefs.lightWhenClosed }) { app.prefs.lightWhenClosed = it }
         form.link("Test speed, RAM and heat") { startActivity(Intent(this, SpeedActivity::class.java)) }
 
+        form.title("Heat and games", "Replies in the background wait and carry on later. With the app open, characters always reply.")
+        form.switch("Wait sooner when the phone gets warm", "Off, they only wait when it's hot", { app.prefs.coolOnly }) { app.prefs.coolOnly = it }
+        form.link("Wait while I play", { app.prefs.games.size.let { if (it == 0) "No games picked" else if (it == 1) "1 game" else "$it games" } + if (app.prefs.games.isNotEmpty() && !Phone.canSeeOpenApp(this)) ". Needs usage access, tap to turn it on" else "" }) { games() }
+
+        form.title("Dark mode")
+        form.choice(listOf("Same as my phone", "On", "Off"), { app.prefs.dark }) { if (it != app.prefs.dark) { app.prefs.dark = it; app.prefs.applyDark(this) } }
+        form.switch("Black background", "In dark mode. Saves a little battery on your kind of screen", { app.prefs.black }) { app.prefs.black = it; if (look.dark) recreate() }
+
+        form.title("App lock", "Uses your fingerprint, face or screen lock. Notifications then hide what a text says.")
+        form.switch("Lock this app", "", { app.prefs.lock }) { on ->
+            if (on && !app.lock.possible()) tell("Your phone has no screen lock yet. Set one up in the phone's settings first.") else { if (on) app.lock.unlock(); app.prefs.lock = on; setRecentsScreenshotEnabled(!on) }
+        }
+        form.link("Lock again", { if (app.prefs.lockAfter == 0) "As soon as you leave the app" else "${Plan.span(app.prefs.lockAfter).replaceFirstChar { it.uppercase() }} after you leave the app" }) { number("Minutes after leaving (0 to 240)", app.prefs.lockAfter, 0..240) { app.prefs.lockAfter = it; refresh() } }
+
         form.title("Internet", "Chats never leave your phone. The app only connects for models, updates and, if you turn it on, the weather for a city.")
         form.switch("Offline", "Blocks every connection this app can make", { app.prefs.offline }) { app.prefs.offline = it; app.changed() }
         form.link("See every connection") { startActivity(Intent(this, LogActivity::class.java)) }
@@ -132,6 +146,18 @@ class SettingsActivity : Activity() {
                 startActivity(Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, android.net.Uri.parse("package:$packageName")))
             }.show()
     }
+
+    private fun games() {
+        if (app.prefs.games.isNotEmpty() && !Phone.canSeeOpenApp(this)) return usage()
+        val all = Phone.apps(this); val on = BooleanArray(all.size) { all[it].first in app.prefs.games }
+        AlertDialog.Builder(this).setTitle("Pick your games").setMultiChoiceItems(all.map { it.second }.toTypedArray(), on) { _, i, yes -> on[i] = yes }
+            .setNegativeButton("Cancel", null).setPositiveButton("Save") { _, _ ->
+                app.prefs.games = all.filterIndexed { i, _ -> on[i] }.map { it.first }.toSet(); refresh()
+                if (app.prefs.games.isNotEmpty() && !Phone.canSeeOpenApp(this)) usage()
+            }.show()
+    }
+    private fun usage() { AlertDialog.Builder(this).setMessage("To see that a game is open, this app needs Android's usage access. On the next page, pick Character Chat and turn it on. It only checks for the games you picked, and only when a reply is ready.\n\nIf the switch is gray, open this app's phone settings, tap the three dots, and choose Allow restricted settings.")
+        .setNegativeButton("Not now", null).setPositiveButton("Open settings") { _, _ -> startActivity(Intent(android.provider.Settings.ACTION_USAGE_ACCESS_SETTINGS)) }.show() }
 
     // ---- backup ----
 

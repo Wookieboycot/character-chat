@@ -43,6 +43,22 @@ class Prefs(context: Context) {
     /** The model that is in memory right now, to know which one it was after Android closed the app. */
     var inMemory: String? by text("inMemory")
 
+    var lock: Boolean by flag("lock", false)
+    var lockAfter: Int by minutes("lockAfter", 1, 0..240)
+    /** 0 is the same as the phone, 1 is always on, 2 is always off. */
+    var dark: Int by minutes("dark", 0, 0..2)
+    var black: Boolean by flag("black", false)
+    fun applyDark(c: Context) {
+        val m = c.getSystemService(android.app.UiModeManager::class.java)
+        m.setApplicationNightMode(when (dark) { 1 -> android.app.UiModeManager.MODE_NIGHT_YES; 2 -> android.app.UiModeManager.MODE_NIGHT_NO; else -> android.app.UiModeManager.MODE_NIGHT_AUTO })
+    }
+    /** Background work stops when the phone is only warm, instead of when it is hot. */
+    var coolOnly: Boolean by flag("coolOnly", false)
+    /** No background replies while one of these is on the screen. */
+    var games: Set<String>
+        get() = p.getStringSet("games", emptySet())!!.toSet()
+        set(v) = p.edit().putStringSet("games", v).apply()
+
     var weatherFrom: WeatherFrom
         get() = WeatherFrom.entries.firstOrNull { it.name == p.getString("weatherFrom", null) } ?: WeatherFrom.TYPED
         set(v) = p.edit().putString("weatherFrom", v.name).apply()

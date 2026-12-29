@@ -102,7 +102,7 @@ class Brain(private val app: App) {
         val now = System.currentTimeMillis()
         val ready = ArrayList<Long>(); val firsts = HashSet<Long>()
         var next: Long? = null
-        if (!app.visible && app.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+        if (!app.visible && app.getSystemService(PowerManager::class.java).currentThermalStatus >= if (app.prefs.coolOnly) PowerManager.THERMAL_STATUS_MODERATE else PowerManager.THERMAL_STATUS_SEVERE) {
             // The phone is hot, and nobody is waiting at the screen. Look again in a while.
             ReplyJob.plan(app, now + 10 * 60_000); done?.invoke(); return
         }
@@ -118,6 +118,7 @@ class Brain(private val app: App) {
             val at = due(p, waiting) ?: continue
             if (at <= now) ready += p.id else next = minOf(next ?: at, at)
         }
+        if (ready.isNotEmpty() && !app.visible && Phone.playing(app)) { ReplyJob.plan(app, now + 10 * 60_000); app.main.postDelayed(look, 10 * 60_000); done?.invoke(); return }
         if (next != null) app.main.postDelayed(look, next - now)
         ReplyJob.plan(app, next)
         if (ready.isEmpty()) done?.invoke() else if (jobs == 0) round(ready, false, firsts, done) else done?.invoke()
@@ -481,8 +482,9 @@ class Brain(private val app: App) {
     private fun notify(p: Person, text: String, id: Long) {
         val open = PendingIntent.getActivity(app, 100 + p.id.toInt(), ChatActivity.intent(app, p.id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
         val unread = app.store.messages(p.id, 8).filter { !it.fromMe && it.id > p.seen && it.id <= id }.map { it.text }
-        val n = Notification.Builder(app, App.REPLIES).setSmallIcon(R.drawable.ic_chat).setContentTitle(p.name).setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(unread.joinToString("\n"))).setAutoCancel(true).setContentIntent(open).setColor(p.color)
+        val hide = app.prefs.lock
+        val n = Notification.Builder(app, App.REPLIES).setSmallIcon(R.drawable.ic_chat).setContentTitle(p.name).setContentText(if (hide) "New text" else text)
+            .setStyle(Notification.BigTextStyle().bigText(if (hide) "New text" else unread.joinToString("\n"))).setAutoCancel(true).setContentIntent(open).setColor(p.color)
             .setVisibility(Notification.VISIBILITY_PRIVATE).build()
         app.getSystemService(NotificationManager::class.java).notify(REPLY_NOTE + p.id.toInt(), n)
     }

@@ -50,7 +50,7 @@ class Pictures(private val app: App) {
 
     /** Deletes pictures that no character uses any more. */
     fun tidy() = worker.execute {
-        val used = app.store.people().flatMap { listOf(it.face, it.background.file) } + app.prefs.background.file
+        val used = app.store.people().flatMap { listOf(it.face, it.background.file) + it.scenes.values.map { b -> b.file } + it.extra.map { b -> b.file } } + app.prefs.background.file
         val old = System.currentTimeMillis() - 24 * 3600_000L
         folder.listFiles()?.filter { it.name !in used && it.lastModified() < old }?.forEach { it.delete() }
     }

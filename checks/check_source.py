@@ -16,7 +16,7 @@ for f in source.rglob("*.kt"):
 manifest = (source / "AndroidManifest.xml").read_text(encoding="utf-8")
 allowed = {"INTERNET", "ACCESS_NETWORK_STATE", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",
            "FOREGROUND_SERVICE_SPECIAL_USE", "REQUEST_INSTALL_PACKAGES", "RECEIVE_BOOT_COMPLETED",
-           "READ_CALENDAR", "ACTIVITY_RECOGNITION"}
+           "READ_CALENDAR", "ACTIVITY_RECOGNITION", "USE_BIOMETRIC", "RECORD_AUDIO", "PACKAGE_USAGE_STATS"}
 for p in set(re.findall(r'uses-permission android:name="android\.permission\.(\w+)"', manifest)) - allowed:
     problems.append(f"The app asks for a new permission: {p}")
 for rule in ('android:allowBackup="false"', 'android:usesCleartextTraffic="false"'):

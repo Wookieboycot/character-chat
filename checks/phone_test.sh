@@ -30,7 +30,7 @@ adb shell pm grant $app android.permission.POST_NOTIFICATIONS
 open_app() { adb shell am start -W -n $app/.InboxActivity > /dev/null; }
 back() { adb shell input keyevent KEYCODE_BACK; sleep 1; }
 settings() { # the timing for replies
-  echo '<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="model">qwen-4b</string><boolean name="autoUpdate" value="false" /><string name="unload">WHILE_OPEN</string><string name="timing">'"$1"'</string></map>' > settings.xml
+  echo '<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="model">qwen-4b</string><boolean name="autoUpdate" value="false" /><string name="unload">WHILE_OPEN</string><string name="timing">'"$1"'</string>'"${2:-}"'</map>' > settings.xml
   adb push settings.xml /data/local/tmp/settings.xml > /dev/null; adb shell chmod 644 /data/local/tmp/settings.xml
   adb shell run-as $app sh -c "'mkdir -p shared_prefs && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
 }
@@ -97,6 +97,16 @@ open_app; wait_for Chats 20; adb shell input keyevent KEYCODE_HOME; sleep 2
 adb shell "cmd notification post -t Shop codes 'Your verification code is 482913'"; adb shell "cmd notification post -t Sam texts 'want to get tacos later'"
 for _ in $(seq 1 60); do db; if python3 checks/allow_app.py chats.db check; then texted=1; break; fi; sleep 5; done
 [ "${texted:-}" ] || { python3 checks/allow_app.py chats.db show; adb shell dumpsys jobscheduler $app | head -40; fail "The notification didn't start a text"; }
+# The app lock, with a PIN.
+adb shell am force-stop $app; settings "how=NOW;most=1;combine=1" '<boolean name="lock" value="true" /><int name="lockAfter" value="0" /><int name="dark" value="1" /><boolean name="black" value="true" />'
+adb shell locksettings set-pin 1234; adb shell cmd uimode night no; sleep 2
+unlock() { sleep 4; adb shell input text 1234; adb shell input keyevent KEYCODE_ENTER; }
+open_app; sleep 3; if ui | grep -q "New character"; then fail "The app opened without unlocking"; fi
+unlock; wait_for "New character" 20; shot 14-unlocked-black
+adb shell input keyevent KEYCODE_HOME; sleep 3; open_app; sleep 3; if ui | grep -q "New character"; then fail "The app didn't lock again"; fi
+back; back; sleep 1; open_app; sleep 3; shot 15-locked; if ui | grep -q "New character"; then fail "Going back got around the lock"; fi
+adb shell locksettings clear --old 1234
+
 adb logcat -d | grep -A15 "FATAL EXCEPTION" && fail "The app crashed" || true
 if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 37 ]; then
   adb shell am memory-limiter status | head -20
