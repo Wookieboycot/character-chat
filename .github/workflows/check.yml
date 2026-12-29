@@ -22,6 +22,8 @@ jobs:
       - uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9 # v6.1.0
         with: { path: ~/.android/debug.keystore, key: test-app-key }
       - run: gradle --no-daemon testDebugUnitTest lintDebug assembleDebug
+      - if: failure()
+        run: grep -hE -A3 'Error:|Warning:' app/build/intermediates/lint_intermediate_text_report/debug/*/*.txt | head -150 || true
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with: { name: test-app, path: app/build/outputs/apk/debug/app-debug.apk, retention-days: 7 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2

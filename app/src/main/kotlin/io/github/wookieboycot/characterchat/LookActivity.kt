@@ -70,7 +70,7 @@ class LookActivity : Activity() {
                 addView(label("‹", 34, look.text).apply { gravity = Gravity.CENTER; contentDescription = "Back"; includeFontPadding = false; background = press(round(look.page, 24), look); setOnClickListener { finish() } }, lp(dp(48), dp(48)))
                 addView(label("Colors and background", 21, look.text, true), lp(0, WRAP, 1f, left = dp(6)))
             })
-            addView(top, lp(FILL, 0, 0.8f)); addView(View(context).apply { setBackgroundColor(look.line) }, lp(FILL, 1))
+            addView(top, lp(FILL, 0, 0.5f)); addView(View(context).apply { setBackgroundColor(look.line) }, lp(FILL, 1))
             addView(ScrollView(context).apply { addView(body) }, lp(FILL, 0, 1f))
         }, look)
         refresh(); suggest()
@@ -92,8 +92,8 @@ class LookActivity : Activity() {
         }, lp(WRAP, WRAP, top = dp(8)).apply { gravity = if (mine) Gravity.END else Gravity.START })
         text("how does this look?", false); text("love it", true)
         colors.removeAllViews()
-        for ((i, c) in (found + Colors.basic).distinct().withIndex()) colors.addView(View(this).apply {
-            minimumWidth = dp(44); minimumHeight = dp(44)
+        for ((i, c) in (found + Colors.basic).distinct().withIndex()) colors.addView(label("", 12, look.text).apply {
+            minWidth = dp(44); minHeight = dp(44)
             background = round(c, 22).apply { if (c == p.color) setStroke(dp(4), look.text) }
             contentDescription = (if (i < found.size) "Color from your picture" else "Color ${i - found.size + 1}") + if (c == p.color) ", in use" else ""
             setOnClickListener { change { copy(color = c) } }

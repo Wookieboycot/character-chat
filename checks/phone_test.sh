@@ -8,9 +8,11 @@ trap pictures EXIT
 shot() { adb exec-out screencap -p > "screens/$1.png"; }
 ui() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml; }
 fail() { shot failed; ui > screens/failed.xml || true; adb logcat -d -t 2000 > screens/log.txt
-  echo "FAILED: $1"; ui | grep -oE '(text|content-desc)="[^"]+"' | head -60; grep -E "AndroidRuntime|characterchat" screens/log.txt | tail -40; exit 1; }
+  echo "FAILED: $1"; ui | grep -oE '(text|content-desc)="[^"]+"' | head -60; grep -E "AndroidRuntime: [^>DUCL]|E AndroidRuntime|Process: io" screens/log.txt | tail -40; exit 1; }
 wait_for() { for _ in $(seq 1 "$2"); do if ui | grep -q "$1"; then return; fi; sleep 1; done; fail "$1 never showed up"; }
 tap() { local b; b=$(ui | grep -oE "$1=\"$2\"[^>]*bounds=\"\[[0-9,]*\]\[[0-9,]*\]\"" | head -1 | grep -o '\[.*\]' | tr -c '0-9' ' '); [ -n "$b" ] || fail "$2 isn't on the screen"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
+# Scrolls down until something is on the screen.
+find() { for _ in 1 2 3 4 5 6 7 8; do if ui | grep -qE "$1=\"$2\""; then return; fi; adb shell input swipe 500 1900 500 1300 250; sleep 1; done; fail "$2 is nowhere on the page"; }
 ram() { adb shell dumpsys meminfo $app | grep -m1 "TOTAL PSS" | awk '{print $3}'; }
 
 # The home screen of a freshly started test phone often freezes for a moment. Its message would cover the app.
@@ -39,11 +41,11 @@ loaded=$(ram)
 back; tap content-desc "New character"; sleep 1; tap text "Make a new character"; wait_for "their name" 15
 tap content-desc "What[^\"]*their name.?"; sleep 1; adb shell input text "Captain%sRye"
 tap content-desc "Who are they[^\"]*"; sleep 1; adb shell input text "a%sretired%spirate%swho%sruns%sa%sbakery"; back; shot 3-new-character
-for _ in 1 2 3 4 5 6; do if ui | grep -q 'text="Create"'; then break; fi; adb shell input swipe 500 1700 500 700 200; sleep 1; done; shot 4-new-character-end
+find text Create; shot 4-new-character-end
 tap text Create; wait_for "Captain Rye" 15
-tap content-desc "Colors and background"; wait_for "Bookish" 15; tap text Soft; sleep 1; tap content-desc "Color 5"; sleep 2; shot 5-look
+tap content-desc "Colors and background"; wait_for "Color 5" 15; tap content-desc "Color 5"; sleep 2; find text Soft; tap text Soft; sleep 1; shot 5-look
 back; tap content-desc "Open character"; wait_for "How they act" 15; shot 6-character
-tap text "When and how much they reply"; wait_for "Same as everyone" 15; tap text "Same as everyone"; sleep 1; tap text "Like a real person"; sleep 1; shot 7-timing
+find text "When and how much they reply"; tap text "When and how much they reply"; wait_for "Same as everyone" 15; tap text "Same as everyone"; sleep 1; tap text "Like a real person"; sleep 1; shot 7-timing
 back; back; wait_for "Captain Rye" 15
 tap class android.widget.EditText; sleep 1; adb shell input text "ahoy"; tap content-desc Send; wait_for "will reply around" 20; back; shot 8-waiting
 back; wait_for "Chats" 15; shot 9-inbox

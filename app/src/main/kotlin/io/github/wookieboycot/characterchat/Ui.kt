@@ -30,7 +30,7 @@ class Look(c: Context, tint: Int = 0) {
     val soft = pick("#5E6C71", "#93A2A8")
     val theirs = pick("#E9EEF0", "#222D31")
     val mine = if (tint != 0) tint else pick("#146B5E", "#1D7D6E")
-    val accent = pick("#146B5E", "#5CC9B5")
+    val accent = if (tint != 0 && !dark) tint else pick("#146B5E", "#5CC9B5")
     val line = pick("#DDE4E6", "#263237")
     val warn = pick("#FFF0D9", "#3B2E17")
     val warnText = pick("#6B4300", "#F3D19A")
@@ -178,7 +178,7 @@ class Form(val c: Activity, val look: Look, val body: LinearLayout) {
     fun slider(text: String, most: Int, show: (Int) -> String, get: () -> Int, set: (Int) -> Unit) {
         val v = c.label("", 14, look.soft)
         val bar = android.widget.SeekBar(c).apply {
-            max = most; contentDescription = text; setPadding(c.dp(12), c.dp(12), c.dp(12), c.dp(12))
+            max = most; contentDescription = text; progressTintList = ColorStateList.valueOf(look.accent); thumbTintList = progressTintList; setPadding(c.dp(12), c.dp(12), c.dp(12), c.dp(12))
             setOnSeekBarChangeListener(object : android.widget.SeekBar.OnSeekBarChangeListener {
                 override fun onProgressChanged(b: android.widget.SeekBar, n: Int, byHand: Boolean) { if (byHand) { set(n); v.text = "$text: ${show(n)}" } }
                 override fun onStartTrackingTouch(b: android.widget.SeekBar) {}

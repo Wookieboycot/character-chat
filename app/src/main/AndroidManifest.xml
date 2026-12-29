@@ -19,7 +19,7 @@
         android:fullBackupContent="false"
         android:networkSecurityConfig="@xml/network"
         android:usesCleartextTraffic="false"
-        android:largeHeap="false"
+        android:enableOnBackInvokedCallback="true"
         android:supportsRtl="true">
         <activity android:name=".InboxActivity" android:exported="true" android:launchMode="singleTop">
             <intent-filter>

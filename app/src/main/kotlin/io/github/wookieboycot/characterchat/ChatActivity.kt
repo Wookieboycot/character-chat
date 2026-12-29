@@ -49,6 +49,7 @@ class ChatActivity : Activity() {
         super.onCreate(saved)
         person = app.store.person(intent.getLongExtra("person", 1)) ?: return finish()
         look = Look(this, person.color)
+        if (isTaskRoot) onBackInvokedDispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_DEFAULT) { leave() }
         nameView = label("", 18, look.text, true); status = label("", 13, look.soft)
         faceHolder = LinearLayout(this)
         val header = row(this).apply {
@@ -119,8 +120,6 @@ class ChatActivity : Activity() {
         if (i.getLongExtra("person", 1) != person.id) { setIntent(i); recreate() }
     }
 
-    @Deprecated("Deprecated in Java")
-    override fun onBackPressed() = leave()
     /** A notification opens a chat by itself, so there may be no inbox underneath. */
     private fun leave() { if (isTaskRoot) startActivity(Intent(this, InboxActivity::class.java)); finish() }
 
