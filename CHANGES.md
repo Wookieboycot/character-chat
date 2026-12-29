@@ -10,7 +10,7 @@
 - Say "remember that…", "call me…" or how you want them to text, and use 👍 and 👎 to teach them
 - Let characters notice the weather, special days, battery, music, calendar, steps or notifications from apps you pick
 - Characters can text first, up to a daily limit you choose
-- Backgrounds that change at night, with the weather or every day, and a glow that follows the mood
+- Backgrounds that move, or change at night, with the weather, with the mood or every day, and a glow that follows the mood
 - App lock, dark mode options, and voices that read texts aloud
 - Background replies can wait while the phone is warm or a game is open
 - Two models to pick from, with only one loaded at a time, and RAM given back when you're done

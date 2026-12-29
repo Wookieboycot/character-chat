@@ -2,6 +2,9 @@ package io.github.wookieboycot.characterchat
 
 import android.graphics.Bitmap
 import android.graphics.ImageDecoder
+import android.graphics.drawable.AnimatedImageDrawable
+import android.graphics.drawable.BitmapDrawable
+import android.graphics.drawable.Drawable
 import android.net.Uri
 import android.util.LruCache
 import java.io.File
@@ -36,6 +39,28 @@ class Pictures(private val app: App) {
         }
     }
 
+    /** Like [add], but keeps a moving picture moving. */
+    fun addBackground(from: Uri, done: (String?) -> Unit) {
+        worker.execute {
+            val name = runCatching {
+                val b = app.contentResolver.openInputStream(from)!!.use { it.readNBytes(MOVING + 1) }
+                if (b.size > MOVING || ImageDecoder.decodeDrawable(ImageDecoder.createSource(ByteBuffer.wrap(b)), ::fit) !is AnimatedImageDrawable) null
+                else "${java.util.UUID.randomUUID()}.anim".also { file(it).writeBytes(b) }
+            }.getOrNull()
+            app.main.post { if (name != null) done(name) else add(from, 2400, done) }
+        }
+    }
+    private fun fit(d: ImageDecoder, info: ImageDecoder.ImageInfo, s: ImageDecoder.Source) {
+        val big = maxOf(info.size.width, info.size.height)
+        if (big > 1080) d.setTargetSize((info.size.width * 1080 / big).coerceAtLeast(1), (info.size.height * 1080 / big).coerceAtLeast(1))
+    }
+
+    /** A picture to draw, which may move. Every view needs its own. */
+    fun drawable(name: String, done: (Drawable?) -> Unit) {
+        if (!name.endsWith(".anim")) return load(name) { b -> done(b?.let { BitmapDrawable(app.resources, it).apply { isFilterBitmap = true } }) }
+        worker.execute { val d = runCatching { ImageDecoder.decodeDrawable(ImageDecoder.createSource(file(name)), ::fit) }.getOrNull(); app.main.post { done(d) } }
+    }
+
     fun ready(name: String): Bitmap? = cache.get(name)
 
     fun load(name: String, done: (Bitmap?) -> Unit) {
@@ -55,5 +80,5 @@ class Pictures(private val app: App) {
         folder.listFiles()?.filter { it.name !in used && it.lastModified() < old }?.forEach { it.delete() }
     }
 
-    companion object { fun isName(n: String) = Regex("[0-9a-f-]{36}\\.webp").matches(n) }
+    companion object { private const val MOVING = 25_000_000; fun isName(n: String) = Regex("[0-9a-f-]{36}\\.(webp|anim)").matches(n) }
 }

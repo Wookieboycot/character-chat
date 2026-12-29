@@ -148,10 +148,10 @@ class ChatActivity : Activity() {
         if (person.color != old.color || person.lettering != old.lettering || person.bubble != old.bubble) return recreate()
         nameView.text = person.name
         val messages = app.store.messages(person.id)
-        val mood = if (person.glow) Mood.of(messages.filter { !it.fromMe }.map { it.text }) else null
+        val feels = Mood.of(messages.filter { !it.fromMe }.map { it.text }); val mood = if (person.glow) feels else null
         val key = person.name + person.face + mood
         if (faceHolder.tag != key) { faceHolder.tag = key; faceHolder.removeAllViews(); faceHolder.addView(glowing(person, 42, mood)); faceHolder.contentDescription = mood?.let { "Seems ${it.label}" } }
-        back.show(Scenes.now(app, person)) { rows.notifyDataSetChanged() }
+        back.show(Scenes.now(app, person, feels)) { rows.notifyDataSetChanged() }
         val s = app.brain.state
         val now = app.brain.status(person)
         status.text = now.text + if (now.canHurry) " · tap to hurry" else ""

@@ -1,7 +1,7 @@
 package io.github.wookieboycot.characterchat
 
 /** When a different background shows. The first one that fits wins. */
-enum class Scene(val label: String) { SNOW("When it snows"), RAIN("When it rains"), NIGHT("At night") }
+enum class Scene(val label: String) { SNOW("When it snows"), RAIN("When it rains"), LOVE("When they're loving"), HAPPY("When they're happy"), SAD("When they're sad"), ANGRY("When they're angry"), NIGHT("At night") }
 
 object Scenes {
     fun save(m: Map<Scene, Background>) = m.entries.joinToString("|") { "${it.key}=${it.value.save()}" }
@@ -15,20 +15,20 @@ object Scenes {
     private val rain = Regex("(?i)\\b(rain\\w*|drizzl\\w*|shower\\w*|thunder\\w*|storm\\w*|pouring)\\b")
 
     /** The background for this moment. [extra] pictures take turns with the main one, one for each [day]. */
-    fun pick(main: Background, scenes: Map<Scene, Background>, extra: List<Background>, hour: Int, day: Long, weather: String?): Background {
+    fun pick(main: Background, scenes: Map<Scene, Background>, extra: List<Background>, hour: Int, day: Long, weather: String?, mood: Mood? = null): Background {
         // "40°F and cloudy, with rain later" isn't rain yet, so only the start counts.
         val now = weather.orEmpty().substringBefore(',')
         for (s in Scene.entries) {
-            val fits = when (s) { Scene.SNOW -> snow.containsMatchIn(now); Scene.RAIN -> rain.containsMatchIn(now); Scene.NIGHT -> hour >= 20 || hour < 6 }
+            val fits = when (s) { Scene.SNOW -> snow.containsMatchIn(now); Scene.RAIN -> rain.containsMatchIn(now); Scene.NIGHT -> hour >= 20 || hour < 6; else -> s.name == mood?.name }
             if (fits) scenes[s]?.let { return it.copy(dim = main.dim, blur = main.blur) }
         }
         val all = (listOf(main) + extra).filter { it.file.isNotEmpty() }
         return if (all.isEmpty()) main else all[(day % all.size).toInt()].copy(dim = main.dim, blur = main.blur)
     }
 
-    fun now(app: App, p: Person): Background {
+    fun now(app: App, p: Person, mood: Mood? = null): Background {
         val t = java.time.LocalDateTime.now()
-        return pick(p.background, p.scenes, p.extra, t.hour, t.toLocalDate().toEpochDay(), app.weather.words()).takeIf { it.file.isNotEmpty() } ?: app.prefs.background
+        return pick(p.background, p.scenes, p.extra, t.hour, t.toLocalDate().toEpochDay(), app.weather.words(), mood).takeIf { it.file.isNotEmpty() } ?: app.prefs.background
     }
 }
 

@@ -61,6 +61,8 @@ class SettingsActivity : Activity() {
         form.switch("Check when I open the app", "Once a day at most", { app.prefs.autoUpdate }) { app.prefs.autoUpdate = it }
         updateRow()
 
+        form.link("Licenses", { "The AI engine, models and weather" }) { tell(assets.open("licenses.txt").use { String(it.readBytes()) }) }
+
         form.title("Backup", "One file with your chats, characters, pictures and settings, locked with a password. The AI models aren't in it.")
         form.link("Save a backup") { password(true) }
         form.link("Bring back a backup") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2) }

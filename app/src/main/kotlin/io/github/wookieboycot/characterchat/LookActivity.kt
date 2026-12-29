@@ -55,7 +55,7 @@ class LookActivity : Activity() {
         form.title("Texts")
         form.choice(Bubble.entries.map { it.label }, { p.bubble.ordinal }) { change { copy(bubble = Bubble.entries[it]) } }
         form.choice(Lettering.entries.map { it.label }, { p.lettering.ordinal }) { change { copy(lettering = Lettering.entries[it]) } }
-        form.title("Background", "Drag the preview to move the picture, and pinch to zoom.")
+        form.title("Background", "Drag the preview to move the picture, and pinch to zoom. GIFs move, but stand still in power saver.")
         form.link("Choose a picture") { startActivityForResult(Intent(MediaStore.ACTION_PICK_IMAGES).setType("image/*"), 1) }
         sliders = column(this); body.addView(sliders)
         val more = Form(this, look, sliders)
@@ -64,7 +64,7 @@ class LookActivity : Activity() {
         more.link("Use it for everyone without their own") { app.prefs.background = p.background; app.changed(); tell("Characters without their own background now use this one.") }
         more.link("Remove the picture") { change { copy(background = Background()) }; found = emptyList(); refresh() }
         form.title("Other backgrounds", "These take over when it's their time. Dim and blur stay the same.")
-        for (s in Scene.entries) form.link(s.label, { if (s in p.scenes) "Has its own picture" else if (s == Scene.NIGHT) "Not set. From 8 PM to 6 AM" else "Not set. Uses the weather from Settings" }) {
+        for (s in Scene.entries) form.link(s.label, { if (s in p.scenes) "Has its own picture" else when (s) { Scene.NIGHT -> "Not set. From 8 PM to 6 AM"; Scene.RAIN, Scene.SNOW -> "Not set. Uses the weather from Settings"; else -> "Not set. Goes by their last texts" } }) {
             if (s !in p.scenes) pick(10 + s.ordinal) else android.app.AlertDialog.Builder(this).setItems(arrayOf("Change the picture", "Remove it")) { _, i -> if (i == 0) pick(10 + s.ordinal) else { change { copy(scenes = scenes - s) }; refresh() } }.show()
         }
         form.link("A different picture each day", { if (p.extra.isEmpty()) "Add pictures that take turns with the main one" else "${p.extra.size} more. Tap to add or remove" }) {
@@ -121,7 +121,7 @@ class LookActivity : Activity() {
     @Deprecated("Deprecated in Java")
     override fun onActivityResult(code: Int, result: Int, data: Intent?) {
         super.onActivityResult(code, result, data)
-        app.pictures.add(data?.data ?: return, 2400) { n -> if (n == null) tell("That picture couldn't be opened.") else { change { when (code) { 1 -> copy(background = Background(n)); 2 -> copy(extra = extra + Background(n)); else -> copy(scenes = scenes + (Scene.entries[code - 10] to Background(n))) } }; refresh(); if (code == 1) suggest() } }
+        app.pictures.addBackground(data?.data ?: return) { n -> if (n == null) tell("That picture couldn't be opened.") else { change { when (code) { 1 -> copy(background = Background(n)); 2 -> copy(extra = extra + Background(n)); else -> copy(scenes = scenes + (Scene.entries[code - 10] to Background(n))) } }; refresh(); if (code == 1) suggest() } }
     }
 
     companion object { fun intent(c: Context, person: Long): Intent = Intent(c, LookActivity::class.java).putExtra("person", person) }

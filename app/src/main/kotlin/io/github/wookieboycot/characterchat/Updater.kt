@@ -107,10 +107,8 @@ class Updater(private val app: App) {
         val new = app.packageManager.getPackageArchiveInfo(file.path, PackageManager.PackageInfoFlags.of(PackageManager.GET_SIGNING_CERTIFICATES.toLong()))
             ?: throw IOException("The update is damaged, so it wasn't installed")
         val now = current
-        if (new.packageName != app.packageName) throw IOException("The update is for a different app, so it wasn't installed")
-        if (new.longVersionCode != u.code || new.longVersionCode <= now.longVersionCode) throw IOException("The update isn't newer than this version, so it wasn't installed")
         fun signers(p: PackageInfo) = p.signingInfo?.apkContentsSigners?.map { it.toCharsString() }?.toSet().orEmpty()
-        if (signers(new).isEmpty() || signers(new) != signers(now)) throw IOException("The update was signed with a different key, so it wasn't installed")
+        refuse(new.packageName == app.packageName, u.code, new.longVersionCode, now.longVersionCode, signers(new), signers(now))?.let { throw IOException("$it, so it wasn't installed") }
     }
 
     private fun handOver(file: File) {
@@ -125,7 +123,18 @@ class Updater(private val app: App) {
 
     fun failed(why: String) = set(UpdateState.Failed(why))
 
-    companion object { const val PAGE = "https://github.com/Wookieboycot/character-chat"; private const val DAY = 24 * 3600_000L }
+    companion object {
+        const val PAGE = "https://github.com/Wookieboycot/character-chat"
+        private const val DAY = 24 * 3600_000L
+
+        /** Why a downloaded update can't be trusted, or null when it can. */
+        fun refuse(sameApp: Boolean, promised: Long, new: Long, now: Long, newSigners: Set<String>, signers: Set<String>): String? = when {
+            !sameApp -> "The update is for a different app"
+            new != promised || new <= now -> "The update isn't newer than this version"
+            newSigners.isEmpty() || newSigners != signers -> "The update was signed with a different key"
+            else -> null
+        }
+    }
 }
 
 class InstallReceiver : BroadcastReceiver() {

@@ -96,41 +96,49 @@ fun Context.glowing(p: Person, size: Int, mood: Mood?): View {
 
 /** A picture that fills the space, zoomed and moved, with a layer over it that keeps the texts readable. */
 class BackgroundView(c: Context, private val look: Look) : View(c) {
-    private var bitmap: android.graphics.Bitmap? = null
+    private var picture: android.graphics.drawable.Drawable? = null
     var at = Background(); private set
-    private val paint = Paint(Paint.FILTER_BITMAP_FLAG)
-    private val space = android.graphics.RectF()
-    val shows get() = bitmap != null
+    val shows get() = picture != null
+
+    /** Moving pictures stand still in power saver, when animations are off, and when nobody sees them. */
+    private fun play() {
+        val a = picture as? android.graphics.drawable.AnimatedImageDrawable ?: return
+        if (isShown && hasWindowFocus() && android.animation.ValueAnimator.areAnimatorsEnabled() && !context.app.brain.saving()) a.start() else a.stop()
+    }
+    override fun verifyDrawable(d: android.graphics.drawable.Drawable) = d === picture || super.verifyDrawable(d)
+    override fun onVisibilityAggregated(on: Boolean) { super.onVisibilityAggregated(on); play() }
+    override fun onWindowFocusChanged(on: Boolean) { super.onWindowFocusChanged(on); play() }
+    override fun onDetachedFromWindow() { super.onDetachedFromWindow(); (picture as? android.graphics.drawable.AnimatedImageDrawable)?.stop() }
 
     fun show(b: Background, onReady: () -> Unit = {}) {
         val old = at; at = b
-        if (b.file != old.file || (bitmap == null && b.file.isNotEmpty())) { bitmap = null; context.app.pictures.load(b.file) { if (at.file == b.file) { bitmap = it; blur(); invalidate(); onReady() } } }
+        if (b.file != old.file || (picture == null && b.file.isNotEmpty())) { picture?.callback = null; picture = null; context.app.pictures.drawable(b.file) { if (at.file == b.file) { picture = it; it?.callback = this; blur(); play(); invalidate(); onReady() } } }
         else if (b.blur != old.blur) blur()
         invalidate()
     }
     private fun blur() {
         val r = context.dp(at.blur).toFloat()
-        setRenderEffect(if (r > 0 && bitmap != null) android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP) else null)
+        setRenderEffect(if (r > 0 && picture != null) android.graphics.RenderEffect.createBlurEffect(r, r, android.graphics.Shader.TileMode.CLAMP) else null)
     }
-    private fun size(b: android.graphics.Bitmap) = maxOf(width.toFloat() / b.width, height.toFloat() / b.height) * at.zoom
+    private fun size(b: android.graphics.drawable.Drawable) = maxOf(width.toFloat() / b.intrinsicWidth, height.toFloat() / b.intrinsicHeight) * at.zoom
 
     /** Moves by [dx] and [dy] pixels and zooms by [by], without letting an edge show. */
     fun move(dx: Float, dy: Float, by: Float): Background {
-        val b = bitmap ?: return at
+        val b = picture ?: return at
         at = at.copy(zoom = (at.zoom * by).coerceIn(1f, 5f))
-        val s = size(b); val hw = width / (2 * s * b.width); val hh = height / (2 * s * b.height)
-        at = at.copy(x = (at.x - dx / (s * b.width)).coerceIn(hw.coerceAtMost(0.5f), (1 - hw).coerceAtLeast(0.5f)), y = (at.y - dy / (s * b.height)).coerceIn(hh.coerceAtMost(0.5f), (1 - hh).coerceAtLeast(0.5f)))
+        val s = size(b); val hw = width / (2 * s * b.intrinsicWidth); val hh = height / (2 * s * b.intrinsicHeight)
+        at = at.copy(x = (at.x - dx / (s * b.intrinsicWidth)).coerceIn(hw.coerceAtMost(0.5f), (1 - hw).coerceAtLeast(0.5f)), y = (at.y - dy / (s * b.intrinsicHeight)).coerceIn(hh.coerceAtMost(0.5f), (1 - hh).coerceAtLeast(0.5f)))
         invalidate()
         return at
     }
 
     override fun onDraw(c: Canvas) {
-        val b = bitmap ?: return
+        val b = picture ?: return
         if (width == 0) return
-        val s = size(b); val w = b.width * s; val h = b.height * s
+        val s = size(b); val w = b.intrinsicWidth * s; val h = b.intrinsicHeight * s
         val left = (width / 2f - at.x * w).coerceIn(width - w, 0f); val top = (height / 2f - at.y * h).coerceIn(height - h, 0f)
-        space.set(left, top, left + w, top + h)
-        c.drawBitmap(b, null, space, paint)
+        b.setBounds(left.toInt(), top.toInt(), kotlin.math.ceil(left + w).toInt(), kotlin.math.ceil(top + h).toInt())
+        b.draw(c)
         c.drawColor(look.page and 0xFFFFFF or (at.dim * 255 / 100 shl 24))
     }
 }

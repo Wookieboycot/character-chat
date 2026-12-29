@@ -330,4 +330,17 @@ class LogicTest {
         assertEquals(Mood.HAPPY, Mood.of(listOf("ok", "haha that's awesome"))); assertEquals(Mood.SAD, Mood.of(listOf("i'm so sorry, that sucks 😢"))); assertEquals(null, Mood.of(listOf("i'm at work until nine"))); assertEquals(null, Mood.of(emptyList()))
         assertEquals("ok see you there", Voice.spoken("ok 😂 *see* you there ❤️"))
     }
+
+    @Test fun moodBackgrounds() {
+        fun b(n: Int) = Background("%08d-0000-0000-0000-000000000000.anim".format(n))
+        val sc = mapOf(Scene.SAD to b(2), Scene.NIGHT to b(3), Scene.RAIN to b(4))
+        fun f(m: Mood?, h: Int = 12, w: String? = null) = Scenes.pick(b(1), sc, emptyList(), h, 0, w, m).file.take(8).toInt()
+        assertEquals(1, f(null)); assertEquals(2, f(Mood.SAD)); assertEquals(2, f(Mood.SAD, 23)); assertEquals(3, f(Mood.HAPPY, 23)); assertEquals(4, f(Mood.SAD, 12, "rain")); assertEquals(sc, Scenes.load(Scenes.save(sc)))
+    }
+
+    @Test fun badUpdatesAreRefused() {
+        fun r(same: Boolean = true, promised: Long = 101, new: Long = 101, now: Long = 100, a: Set<String> = setOf("k"), b: Set<String> = setOf("k")) = Updater.refuse(same, promised, new, now, a, b)
+        assertEquals(null, r()); assertTrue("different app" in r(same = false)!!); assertTrue("newer" in r(new = 100, promised = 100)!!); assertTrue("newer" in r(new = 99, promised = 99)!!); assertTrue("newer" in r(new = 102)!!)
+        assertTrue("different key" in r(a = setOf("x"))!!); assertTrue("different key" in r(a = emptySet())!!); assertTrue("different key" in r(a = emptySet(), b = emptySet())!!); assertTrue("different key" in r(a = setOf("k", "x"))!!)
+    }
 }
