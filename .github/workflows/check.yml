@@ -46,9 +46,9 @@ jobs:
       matrix:
         include:
           - { android: "35", target: google_apis, gpu: swiftshader_indirect }
-          - { android: "37.1", target: google_apis_ps16k, gpu: swiftshader_indirect }
-    name: phone (${{ matrix.android }} ${{ matrix.gpu }})
-    continue-on-error: ${{ matrix.android != '35' }}
+          # Android 17's test system still crashes by itself on these computers, so 16 is the newest one here.
+          - { android: "36", target: google_apis, gpu: swiftshader_indirect }
+    name: phone (${{ matrix.android }})
     env: { DEBUG_ABI: x86_64 }
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -68,4 +68,4 @@ jobs:
         with: { api-level: "${{ matrix.android }}", arch: x86_64, target: "${{ matrix.target }}", profile: pixel_7, ram-size: 6144M, disk-size: 8192M, cores: 4, emulator-boot-timeout: 900, emulator-options: "-no-window -no-snapshot -noaudio -no-boot-anim -camera-back none -gpu ${{ matrix.gpu }}", disable-animations: false, script: bash checks/phone_test.sh }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
-        with: { name: "screens-${{ matrix.android }}-${{ matrix.gpu }}", path: screens, retention-days: 7 }
+        with: { name: "screens-${{ matrix.android }}", path: screens, retention-days: 7 }
