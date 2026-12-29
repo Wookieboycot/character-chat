@@ -14,7 +14,7 @@ object NativeEngine {
     external fun count(handle: Long, text: ByteArray): Int
     external fun load(handle: Long, path: ByteArray, context: Int, threads: Int, listener: Progress): String
     external fun generate(
-        handle: Long, prompt: ByteArray, temp: Float, topK: Int, topP: Float, minP: Float, repeat: Float, maxTokens: Int,
+        handle: Long, system: ByteArray, chat: ByteArray, tail: ByteArray, stateFile: ByteArray, temp: Float, topK: Int, topP: Float, minP: Float, repeat: Float, maxTokens: Int,
         listener: Pieces, stats: DoubleArray,
     ): String
 

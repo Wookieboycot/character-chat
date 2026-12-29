@@ -29,13 +29,14 @@ JNI(jstring, load)(JNIEnv * env, jobject, jlong h, jbyteArray path, jint ctx, ji
 }
 
 // out: prompt tokens, reused tokens, new tokens, prompt ms, writing ms, stopped
-JNI(jstring, generate)(JNIEnv * env, jobject, jlong h, jbyteArray prompt, jfloat temp, jint topK, jfloat topP, jfloat minP,
+JNI(jstring, generate)(JNIEnv * env, jobject, jlong h, jbyteArray system, jbyteArray chat, jbyteArray tail,
+                       jbyteArray stateFile, jfloat temp, jint topK, jfloat topP, jfloat minP,
                        jfloat repeat, jint maxTokens, jobject listener, jdoubleArray out) {
     GenParams p;
     p.temp = temp; p.top_k = topK; p.top_p = topP; p.min_p = minP; p.repeat = repeat; p.max_tokens = maxTokens;
     jmethodID on = env->GetMethodID(env->GetObjectClass(listener), "onPiece", "([B)Z");
     GenStats s;
-    std::string e = of(h)->generate(bytes(env, prompt), p, [&](const std::string & piece) {
+    std::string e = of(h)->generate({bytes(env, system), bytes(env, chat), bytes(env, tail)}, bytes(env, stateFile), p, [&](const std::string & piece) {
         jbyteArray a = env->NewByteArray((jsize) piece.size());
         env->SetByteArrayRegion(a, 0, (jsize) piece.size(), reinterpret_cast<const jbyte *>(piece.data()));
         jboolean go = env->CallBooleanMethod(listener, on, a);

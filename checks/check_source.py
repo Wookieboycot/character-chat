@@ -15,14 +15,14 @@ for f in source.rglob("*.kt"):
         problems.append(f"{f.name} writes to the phone's log, where chats could show up")
 manifest = (source / "AndroidManifest.xml").read_text(encoding="utf-8")
 allowed = {"INTERNET", "ACCESS_NETWORK_STATE", "POST_NOTIFICATIONS", "FOREGROUND_SERVICE", "FOREGROUND_SERVICE_DATA_SYNC",
-           "FOREGROUND_SERVICE_SPECIAL_USE", "REQUEST_INSTALL_PACKAGES"}
+           "FOREGROUND_SERVICE_SPECIAL_USE", "REQUEST_INSTALL_PACKAGES", "RECEIVE_BOOT_COMPLETED"}
 for p in set(re.findall(r'uses-permission android:name="android\.permission\.(\w+)"', manifest)) - allowed:
     problems.append(f"The app asks for a new permission: {p}")
 for rule in ('android:allowBackup="false"', 'android:usesCleartextTraffic="false"'):
     if rule not in manifest:
         problems.append(f"The manifest needs {rule}")
 if manifest.count('android:exported="true"') != 1:
-    problems.append("Only the chat screen may be open to other apps")
+    problems.append("Only the first screen may be open to other apps")
 for f in (root / ".github/workflows").glob("*.yml"):
     for use in re.findall(r"uses:\s*(\S+)", f.read_text(encoding="utf-8")):
         if not re.search(r"@[0-9a-f]{40}$", use):

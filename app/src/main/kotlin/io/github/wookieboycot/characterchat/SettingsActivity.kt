@@ -9,67 +9,49 @@ import android.text.InputType
 import android.view.View
 import android.widget.EditText
 import android.widget.LinearLayout
-import android.widget.Switch
 
 class SettingsActivity : Activity() {
     private lateinit var look: Look
     private lateinit var body: LinearLayout
-    private val updates = ArrayList<() -> Unit>()
-    private val refresh = { updates.forEach { it() } }
+    private lateinit var form: Form
+    private val refresh = { form.refresh() }
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
         look = Look(this)
         body = page("Settings", look)
+        form = Form(this, look, body)
 
-        title("AI model", "Both can stay on your phone. Only one is loaded at a time.")
+        form.title("Replies", "Every character does this, unless it has its own settings.")
+        form.link("When and how much they reply", { Plan.words(app.prefs.timing).replaceFirstChar { it.uppercase() } + ". In power saver: " + Plan.words(app.prefs.saverTiming) }) { startActivity(TimingActivity.intent(this, 0)) }
+
+        form.title("AI model", "Both can stay on your phone. Only one is loaded at a time.")
         Models.all.forEach(::model)
 
-        title("Memory use", "In power saver, the model always unloads after each reply.")
-        val unload = link("") { chooseUnload() }
-        updates += { unload(when (app.prefs.unload) {
-            Unload.AFTER_REPLY -> "Unload after each reply"
-            Unload.AFTER_LEAVING -> "Unload ${app.prefs.unloadMinutes} minute${if (app.prefs.unloadMinutes == 1) "" else "s"} after you leave the app"
-            Unload.WHILE_OPEN -> "Stay loaded while the app is open"
-        }) }
-        link("Test speed, RAM and heat") { startActivity(Intent(this, SpeedActivity::class.java)) }
+        form.title("Memory use", "In power saver, the model always unloads after each reply.")
+        form.link("Unload the model", { when (app.prefs.unload) {
+            Unload.AFTER_REPLY -> "After each reply"
+            Unload.AFTER_LEAVING -> "${Plan.span(app.prefs.unloadMinutes).replaceFirstChar { it.uppercase() }} after you leave the app"
+            Unload.WHILE_OPEN -> "When you leave the app"
+        } }) { chooseUnload() }
+        form.link("Test speed, RAM and heat") { startActivity(Intent(this, SpeedActivity::class.java)) }
 
-        title("Internet", "Chats never leave your phone. The app only connects for models and updates.")
-        switch("Offline", "Blocks every connection this app can make", { app.prefs.offline }) { app.prefs.offline = it; app.changed() }
-        link("See every connection") { startActivity(Intent(this, LogActivity::class.java)) }
+        form.title("Internet", "Chats never leave your phone. The app only connects for models and updates.")
+        form.switch("Offline", "Blocks every connection this app can make", { app.prefs.offline }) { app.prefs.offline = it; app.changed() }
+        form.link("See every connection") { startActivity(Intent(this, LogActivity::class.java)) }
 
-        title("Updates", "This is version ${app.updater.current.versionName}.")
-        switch("Check when I open the app", "Once a day at most", { app.prefs.autoUpdate }) { app.prefs.autoUpdate = it }
+        form.title("Updates", "This is version ${app.updater.current.versionName}.")
+        form.switch("Check when I open the app", "Once a day at most", { app.prefs.autoUpdate }) { app.prefs.autoUpdate = it }
         updateRow()
+
+        form.title("Backup", "One file with your chats, characters, pictures and settings, locked with a password. The AI models aren't in it.")
+        form.link("Save a backup") { password(true) }
+        form.link("Bring back a backup") { startActivityForResult(Intent(Intent.ACTION_OPEN_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("*/*"), 2) }
         refresh()
     }
 
     override fun onStart() { super.onStart(); app.listen(refresh); refresh() }
     override fun onStop() { super.onStop(); app.ignore(refresh) }
-
-    private fun title(text: String, under: String) {
-        body.addView(label(text, 19, look.text, true), lp(FILL, WRAP, top = dp(26)))
-        body.addView(label(under, 14, look.soft), lp(FILL, WRAP, top = dp(3), bottom = dp(10)))
-    }
-
-    private fun link(text: String, onTap: () -> Unit): (String) -> Unit {
-        val v = label(text, 16, look.text).apply {
-            background = press(round(look.theirs, 16), look); setPadding(dp(16), dp(15), dp(16), dp(15)); setOnClickListener { onTap() }
-        }
-        body.addView(v, lp(FILL, WRAP, bottom = dp(8)))
-        return { v.text = it }
-    }
-
-    private fun switch(text: String, under: String, get: () -> Boolean, set: (Boolean) -> Unit) {
-        val s = Switch(this).apply { isClickable = false; isFocusable = false; contentDescription = text }
-        body.addView(row(this).apply {
-            background = press(round(look.theirs, 16), look); setPadding(dp(16), dp(12), dp(14), dp(12))
-            addView(column(context).apply { addView(label(text, 16, look.text)); addView(label(under, 13, look.soft)) }, lp(0, WRAP, 1f, right = dp(12)))
-            addView(s)
-            setOnClickListener { set(!get()); s.isChecked = get() }
-        }, lp(FILL, WRAP, bottom = dp(8)))
-        updates += { s.isChecked = get() }
-    }
 
     private fun model(m: Model) {
         val status = label("", 13, look.soft)
@@ -80,7 +62,7 @@ class SettingsActivity : Activity() {
             addView(label(m.name, 17, look.text, true)); addView(label(m.note, 14, look.text)); addView(status, lp(FILL, WRAP, top = dp(4)))
             addView(row(context).apply { addView(main, lp(0, WRAP, 1f)); addView(delete, lp(WRAP, WRAP, left = dp(8))) }, lp(FILL, WRAP, top = dp(12)))
         }, lp(FILL, WRAP, bottom = dp(10)))
-        updates += {
+        form.onRefresh {
             val s = app.downloads.state(m)
             val using = app.brain.model == m
             val busy = app.downloads.active
@@ -118,19 +100,19 @@ class SettingsActivity : Activity() {
         val names = arrayOf("After each reply (least RAM)", "Some time after I leave the app", "Only when I leave the app")
         AlertDialog.Builder(this).setTitle("Unload the model").setSingleChoiceItems(names, app.prefs.unload.ordinal) { d, i ->
             d.dismiss(); app.prefs.unload = Unload.entries[i]; app.brain.settle(); refresh()
-            if (i == Unload.AFTER_LEAVING.ordinal) minutes()
+            if (i == Unload.AFTER_LEAVING.ordinal) number("Minutes after leaving (1 to 240)", app.prefs.unloadMinutes, 1..240) { app.prefs.unloadMinutes = it; app.brain.settle(); refresh() }
         }.setNegativeButton("Cancel", null).show()
     }
 
-    private fun minutes() {
-        val box = EditText(this).apply { inputType = InputType.TYPE_CLASS_NUMBER; setText("${app.prefs.unloadMinutes}"); selectAll() }
-        val holder = LinearLayout(this).apply { setPadding(dp(20), dp(12), dp(20), 0); addView(box, lp(FILL, WRAP)) }
-        AlertDialog.Builder(this).setTitle("Minutes after leaving (1 to 240)").setView(holder).setNegativeButton("Cancel", null)
-            .setPositiveButton("Save") { _, _ -> box.text.toString().toIntOrNull()?.let { app.prefs.unloadMinutes = it }; app.brain.settle(); refresh() }.show()
-    }
-
     private fun updateRow() {
-        val text = link("Check for updates") {
+        form.link("Updates", { when (val s = app.updater.state) {
+            is UpdateState.Idle -> "Tap to check now"
+            is UpdateState.Checking -> "Checking…"
+            is UpdateState.Newest -> s.text
+            is UpdateState.Found -> "Version ${s.update.name} is ready. Tap to see what's new"
+            is UpdateState.Getting -> "Downloading: ${(s.part * 100).toInt()}%"
+            is UpdateState.Failed -> s.why + ". Tap to try again"
+        } }) {
             when (val s = app.updater.state) {
                 is UpdateState.Found -> AlertDialog.Builder(this).setTitle("Version ${s.update.name}").setMessage((s.update.notes.joinToString("\n") { "• $it" }.ifEmpty { "No notes for this version." }) + "\n\nDownload size: %.1f MB".format(s.update.size / 1e6))
                     .setNegativeButton("Later", null).setPositiveButton("Install") { _, _ -> install(s.update) }.show()
@@ -138,14 +120,6 @@ class SettingsActivity : Activity() {
                 else -> app.updater.check()
             }
         }
-        updates += { text(when (val s = app.updater.state) {
-            is UpdateState.Idle -> "Check for updates"
-            is UpdateState.Checking -> "Checking…"
-            is UpdateState.Newest -> s.text + ". Check again"
-            is UpdateState.Found -> "Version ${s.update.name} is ready. See what's new"
-            is UpdateState.Getting -> "Downloading the update: ${(s.part * 100).toInt()}%"
-            is UpdateState.Failed -> s.why + ". Try again"
-        }) }
     }
 
     private fun install(u: Update) {
@@ -156,5 +130,44 @@ class SettingsActivity : Activity() {
             }.show()
     }
 
-    private fun tell(text: String) { AlertDialog.Builder(this).setMessage(text).setPositiveButton("OK", null).show() }
+    // ---- backup ----
+
+    private var secret: CharArray? = null
+    private var chosen: android.net.Uri? = null
+
+    private fun password(new: Boolean) {
+        fun box(hint: String) = EditText(this).apply { this.hint = hint; contentDescription = hint; inputType = InputType.TYPE_CLASS_TEXT or InputType.TYPE_TEXT_VARIATION_PASSWORD }
+        val one = box("Password"); val two = box("Password again")
+        val holder = column(this).apply { setPadding(dp(20), dp(8), dp(20), 0); addView(one, lp(FILL, WRAP)); if (new) addView(two, lp(FILL, WRAP)) }
+        AlertDialog.Builder(this).setTitle(if (new) "Choose a password" else "Backup password").setMessage(if (new) "Use at least 8 characters. Without it, nobody can open the backup, and that includes you." else null)
+            .setView(holder).setNegativeButton("Cancel", null).setPositiveButton("Continue") { _, _ ->
+                val p = one.text.toString()
+                when {
+                    new && p.length < 8 -> tell("The password needs at least 8 characters.")
+                    new && p != two.text.toString() -> tell("The two passwords weren't the same.")
+                    else -> {
+                        secret = p.toCharArray()
+                        if (new) startActivityForResult(Intent(Intent.ACTION_CREATE_DOCUMENT).addCategory(Intent.CATEGORY_OPENABLE).setType("application/octet-stream").putExtra(Intent.EXTRA_TITLE, "character-chat-${java.time.LocalDate.now()}.backup"), 1)
+                        else chosen?.let { work("Bringing back your chats…", { Backups.restore(app, it, secret!!) }) { ok -> if (ok) Backups.restart(this) } }
+                    }
+                }
+            }.show()
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onActivityResult(code: Int, result: Int, data: Intent?) {
+        super.onActivityResult(code, result, data)
+        val uri = data?.data ?: return
+        if (code == 1) work("Saving the backup…", { Backups.save(app, uri, secret!!) }) { if (it) tell("Your backup is saved.") }
+        if (code == 2) ask("This replaces the chats and characters that are on this phone now.", "Continue") { chosen = uri; password(false) }
+    }
+
+    private fun work(text: String, what: () -> Unit, done: (Boolean) -> Unit) {
+        val d = AlertDialog.Builder(this).setMessage(text).setCancelable(false).show()
+        Thread {
+            val e = runCatching(what).exceptionOrNull()
+            secret?.fill(' ')
+            runOnUiThread { if (!isDestroyed) { d.dismiss(); if (e != null) tell(if (e is IllegalArgumentException) e.message ?: "That didn't work." else "That didn't work. The file couldn't be read or written."); done(e == null) } }
+        }.start()
+    }
 }

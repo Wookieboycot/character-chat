@@ -15,6 +15,7 @@ class App : Application() {
     lateinit var downloads: Downloads; private set
     lateinit var brain: Brain; private set
     lateinit var updater: Updater; private set
+    lateinit var pictures: Pictures; private set
     val main = Handler(Looper.getMainLooper())
     private val listeners = LinkedHashSet<() -> Unit>()
     private var started = 0
@@ -23,11 +24,14 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this); store = Store(this); net = Net(store, prefs)
-        downloads = Downloads(this); brain = Brain(this); updater = Updater(this)
+        pictures = Pictures(this); downloads = Downloads(this); brain = Brain(this); updater = Updater(this)
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel(WORK, "Working in the background", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(REPLIES, "Replies", NotificationManager.IMPORTANCE_HIGH),
         ))
+        registerReceiver(object : android.content.BroadcastReceiver() {
+            override fun onReceive(c: android.content.Context, i: android.content.Intent) { brain.settle(); changed() }
+        }, android.content.IntentFilter(android.os.PowerManager.ACTION_POWER_SAVE_MODE_CHANGED), RECEIVER_NOT_EXPORTED)
         registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
             override fun onActivityStarted(a: Activity) { if (started++ == 0) brain.settle() }
             override fun onActivityStopped(a: Activity) { if (--started == 0) brain.settle() }

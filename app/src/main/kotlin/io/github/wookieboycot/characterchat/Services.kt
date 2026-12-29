@@ -24,12 +24,30 @@ class BrainService : Service() {
             is BrainState.Writing -> "Writing a reply" to "Everything happens on your phone"
             else -> "Ready to chat" to "The AI unloads by itself soon"
         }
-        startForeground(1, note(title, text, ChatActivity::class.java), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
+        startForeground(1, note(title, text, InboxActivity::class.java), ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE)
         val s = app.brain.state
         if (s is BrainState.Off || s is BrainState.Problem) stopSelf()
         return START_NOT_STICKY
     }
     override fun onTaskRemoved(i: Intent?) { if (!app.brain.busy) app.brain.unload() }
+}
+
+/** Wakes the app when a reply is due and the app isn't open. Android picks the exact moment, so it can be a little late. */
+class ReplyJob : android.app.job.JobService() {
+    override fun onStartJob(p: android.app.job.JobParameters): Boolean {
+        app.main.post { app.brain.poke { jobFinished(p, false) } }
+        return true
+    }
+    override fun onStopJob(p: android.app.job.JobParameters) = true
+
+    companion object {
+        fun plan(app: App, at: Long?) {
+            val s = app.getSystemService(android.app.job.JobScheduler::class.java)
+            if (at == null) { s.cancel(7); return }
+            val wait = (at - System.currentTimeMillis()).coerceAtLeast(0)
+            s.schedule(android.app.job.JobInfo.Builder(7, android.content.ComponentName(app, ReplyJob::class.java)).setMinimumLatency(wait).setOverrideDeadline(wait + 60_000).setPersisted(true).build())
+        }
+    }
 }
 
 class DownloadService : Service() {

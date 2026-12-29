@@ -1,6 +1,7 @@
 #include "engine.h"
 #include <algorithm>
 #include <chrono>
+#include <cstdio>
 #include <mutex>
 
 // The library is pinned to one version, so its older one-sequence batch helpers are safe to use.
@@ -62,35 +63,116 @@ std::vector<llama_token> Engine::tokenize(const std::string & text) const {
 int Engine::count(const std::string & text) const { return (int) tokenize(text).size(); }
 int Engine::context_size() const { return (int) llama_n_ctx(ctx); }
 void Engine::set_threads(int threads) { llama_set_n_threads(ctx, threads, threads); }
-void Engine::forget() { llama_memory_clear(llama_get_memory(ctx), true); past.clear(); }
+void Engine::forget() { llama_memory_clear(llama_get_memory(ctx), true); past.clear(); checkpoints.clear(); }
 
-std::string Engine::generate(const std::string & prompt, const GenParams & p,
+// 0 when it worked.
+int Engine::read(const std::vector<llama_token> & tokens, size_t from, size_t to) {
+    for (size_t i = from; i < to; i += BATCH) {
+        int n = (int) std::min(to - i, (size_t) BATCH);
+        int r = llama_decode(ctx, llama_batch_get_one(const_cast<llama_token *>(tokens.data()) + i, n));
+        if (r != 0) return r;
+        past.insert(past.end(), tokens.begin() + i, tokens.begin() + i + n);
+    }
+    return 0;
+}
+
+// Qwen3.5 keeps a running summary that can't be undone, so this puts a copy of it aside to go back to.
+void Engine::checkpoint() {
+    if (!llama_model_is_hybrid(model) && !llama_model_is_recurrent(model)) return;
+    checkpoints.erase(std::remove_if(checkpoints.begin(), checkpoints.end(), [&](const Checkpoint & c) { return c.at >= past.size(); }), checkpoints.end());
+    if (checkpoints.size() > 1) checkpoints.erase(checkpoints.begin() + 1); // keep the first, which is the system part
+    Checkpoint c{past.size(), std::vector<uint8_t>(llama_state_seq_get_size_ext(ctx, 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY))};
+    if (llama_state_seq_get_data_ext(ctx, c.data.data(), c.data.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) > 0) checkpoints.push_back(std::move(c));
+}
+
+// Goes back so that at most [to] tokens stay processed. Returns how many did.
+size_t Engine::rewind(size_t to) {
+    auto mem = llama_get_memory(ctx);
+    if (to >= past.size()) return past.size();
+    if (to > 0 && llama_memory_seq_rm(mem, 0, (llama_pos) to, -1)) {
+        past.resize(to);
+        return to;
+    }
+    while (!checkpoints.empty() && checkpoints.back().at > to) checkpoints.pop_back();
+    if (!checkpoints.empty()) {
+        auto & c = checkpoints.back();
+        if (llama_state_seq_set_data_ext(ctx, c.data.data(), c.data.size(), 0, LLAMA_STATE_SEQ_FLAGS_PARTIAL_ONLY) > 0 &&
+            llama_memory_seq_rm(mem, 0, (llama_pos) c.at, -1)) {
+            past.resize(c.at);
+            return c.at;
+        }
+    }
+    forget();
+    return 0;
+}
+
+bool Engine::load_state(const std::string & file, const std::vector<llama_token> & tokens, size_t n) {
+    FILE * f = fopen(file.c_str(), "rb");
+    if (!f) return false;
+    fclose(f);
+    forget();
+    std::vector<llama_token> saved(n + 1);
+    size_t count = 0;
+    if (llama_state_seq_load_file(ctx, file.c_str(), 0, saved.data(), saved.size(), &count) > 0 && count == n &&
+        std::equal(saved.begin(), saved.begin() + n, tokens.begin())) {
+        past.assign(tokens.begin(), tokens.begin() + n);
+        return true;
+    }
+    forget();
+    remove(file.c_str());
+    return false;
+}
+
+void Engine::save_state(const std::string & file) {
+    std::string part = file + ".new";
+    if (llama_state_seq_save_file(ctx, part.c_str(), 0, past.data(), past.size()) == 0 || rename(part.c_str(), file.c_str()) != 0) remove(part.c_str());
+}
+
+std::string Engine::generate(const Prompt & prompt, const std::string & state_file, const GenParams & p,
                              const std::function<bool(const std::string &)> & on_piece, GenStats & stats) {
     cancelled = false;
-    auto tokens = tokenize(prompt);
-    if (tokens.empty()) return "There is nothing to reply to";
+    auto tokens = tokenize(prompt.system);
+    const size_t system = tokens.size();
+    auto more = tokenize(prompt.chat);
+    tokens.insert(tokens.end(), more.begin(), more.end());
+    const size_t stable = tokens.size();
+    more = tokenize(prompt.tail);
+    tokens.insert(tokens.end(), more.begin(), more.end());
+    if (more.empty()) return "There is nothing to reply to";
     if ((int) tokens.size() + p.max_tokens > context_size()) return "The chat is too long for this model";
 
     // Keep the part of the chat that the model has already read. The last token is always read again,
     // because its result is what the reply starts from.
     size_t keep = 0;
     while (keep < past.size() && keep + 1 < tokens.size() && past[keep] == tokens[keep]) keep++;
-    if (keep < past.size() && !llama_memory_seq_rm(llama_get_memory(ctx), 0, (llama_pos) keep, -1)) keep = 0;
-    if (keep == 0) forget(); // some model types can't step back, so they start over
-    past.resize(keep);
-
+    keep = rewind(keep);
+    if (keep < system && !state_file.empty() && load_state(state_file, tokens, system)) {
+        keep = system;
+        checkpoint();
+    }
     stats.prompt_tokens = (int) tokens.size();
     stats.reused_tokens = (int) keep;
+
     auto start = Clock::now();
-    for (size_t i = keep; i < tokens.size(); i += BATCH) {
-        int n = (int) std::min(tokens.size() - i, (size_t) BATCH);
-        int r = llama_decode(ctx, llama_batch_get_one(tokens.data() + i, n));
-        if (r != 0) {
-            forget();
-            stats.stopped = cancelled;
-            return cancelled ? "" : "The model failed while reading the chat";
+    int r = 0;
+    if (keep < system) {
+        r = read(tokens, keep, system);
+        if (r == 0) {
+            if (!state_file.empty()) save_state(state_file);
+            checkpoint();
         }
-        past.insert(past.end(), tokens.begin() + i, tokens.begin() + i + n);
+        keep = system;
+    }
+    if (r == 0 && keep < stable) {
+        r = read(tokens, keep, stable);
+        if (r == 0) checkpoint();
+        keep = stable;
+    }
+    if (r == 0) r = read(tokens, keep, tokens.size());
+    if (r != 0) {
+        forget();
+        stats.stopped = cancelled;
+        return cancelled ? "" : "The model failed while reading the chat";
     }
     stats.prompt_ms = ms_since(start);
 

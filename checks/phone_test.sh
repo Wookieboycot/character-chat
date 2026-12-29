@@ -3,46 +3,64 @@
 set -euo pipefail
 app=io.github.wookieboycot.characterchat; mkdir -p screens
 # Small copies of the pictures go in the log too.
-pictures() { for f in screens/*.png; do convert "$f" -resize 360x -quality 60 small.webp && echo "PICTURE $(basename "$f" .png) $(base64 -w0 small.webp)"; done; }
+pictures() { for f in $(ls -v screens/*.png); do convert "$f" -resize 360x -quality 60 small.webp && echo "PICTURE $(basename "$f" .png) $(base64 -w0 small.webp)"; done; }
 trap pictures EXIT
 shot() { adb exec-out screencap -p > "screens/$1.png"; }
 ui() { adb shell uiautomator dump /sdcard/ui.xml > /dev/null 2>&1 || true; adb shell cat /sdcard/ui.xml; }
 fail() { shot failed; ui > screens/failed.xml || true; adb logcat -d -t 2000 > screens/log.txt
-  echo "FAILED: $1"; ui | grep -oE '(text|content-desc)="[^"]+"' | head -40; grep -E "AndroidRuntime|characterchat" screens/log.txt | tail -40; exit 1; }
+  echo "FAILED: $1"; ui | grep -oE '(text|content-desc)="[^"]+"' | head -60; grep -E "AndroidRuntime|characterchat" screens/log.txt | tail -40; exit 1; }
 wait_for() { for _ in $(seq 1 "$2"); do if ui | grep -q "$1"; then return; fi; sleep 1; done; fail "$1 never showed up"; }
-tap() { local b; b=$(ui | grep -o "$1=\"$2\"[^>]*bounds=\"\[[0-9,]*\]\[[0-9,]*\]\"" | head -1 | grep -o '\[.*\]' | tr -c '0-9' ' '); [ -n "$b" ] || fail "$2 isn't on the screen"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
+tap() { local b; b=$(ui | grep -oE "$1=\"$2\"[^>]*bounds=\"\[[0-9,]*\]\[[0-9,]*\]\"" | head -1 | grep -o '\[.*\]' | tr -c '0-9' ' '); [ -n "$b" ] || fail "$2 isn't on the screen"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2)); }
 ram() { adb shell dumpsys meminfo $app | grep -m1 "TOTAL PSS" | awk '{print $3}'; }
 
 # The home screen of a freshly started test phone often freezes for a moment. Its message would cover the app.
 adb shell settings put global hide_error_dialogs 1; sleep 20; adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS
-adb shell am start -W -n $app/.ChatActivity
-wait_for "needs an AI model" 30; shot 1-new
+open_app() { adb shell am start -W -n $app/.InboxActivity > /dev/null; }
+back() { adb shell input keyevent KEYCODE_BACK; sleep 1; }
+settings() { # the timing for replies
+  echo '<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="model">qwen-4b</string><boolean name="autoUpdate" value="false" /><string name="unload">WHILE_OPEN</string><string name="timing">'"$1"'</string></map>' > settings.xml
+  adb push settings.xml /data/local/tmp/settings.xml > /dev/null; adb shell chmod 644 /data/local/tmp/settings.xml
+  adb shell run-as $app sh -c "'mkdir -p shared_prefs && cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
+}
+open_app; wait_for "need an AI model" 30; shot 1-inbox-new
 adb shell am force-stop $app
-adb push tiny.gguf /data/local/tmp/tiny.gguf
-adb shell chmod 644 /data/local/tmp/tiny.gguf
-adb shell run-as $app sh -c "'mkdir -p no_backup/models shared_prefs && cp /data/local/tmp/tiny.gguf no_backup/models/qwen-4b.gguf'"
-echo '<?xml version="1.0" encoding="utf-8" standalone="yes" ?><map><string name="model">qwen-4b</string><boolean name="autoUpdate" value="false" /><string name="unload">WHILE_OPEN</string></map>' > settings.xml
-adb push settings.xml /data/local/tmp/settings.xml; adb shell chmod 644 /data/local/tmp/settings.xml
-adb shell run-as $app sh -c "'cp /data/local/tmp/settings.xml shared_prefs/settings.xml'"
-adb shell am start -W -n $app/.ChatActivity
-wait_for "resting until you text" 30
+adb push tiny.gguf /data/local/tmp/tiny.gguf > /dev/null; adb shell chmod 644 /data/local/tmp/tiny.gguf
+adb shell run-as $app sh -c "'mkdir -p no_backup/models && cp /data/local/tmp/tiny.gguf no_backup/models/qwen-4b.gguf'"
+settings "how=NOW;most=1;combine=1"
 adb shell cmd connectivity airplane-mode enable
-tap class android.widget.EditText; sleep 1
-adb shell input text "hey%sare%syou%sup"; shot 2-keyboard
-tap content-desc Send
-sleep 1; shot 3-writing
-wait_for '"online"' 90; shot 4-reply
+open_app; tap content-desc "Mia[^\"]*"; wait_for "resting until you text" 30
+tap class android.widget.EditText; sleep 1; adb shell input text "hey%sare%syou%sup"
+tap content-desc Send; wait_for '"online"' 90; sleep 1; back; shot 2-chat
 loaded=$(ram)
-adb shell input keyevent KEYCODE_BACK; sleep 1
-tap content-desc Send; tap content-desc Settings; wait_for "AI model" 15; shot 5-settings
-adb shell input keyevent KEYCODE_BACK; sleep 1; tap content-desc "Open character"; wait_for "Personality" 15; shot 6-character
-adb shell input keyevent KEYCODE_BACK; sleep 1
-adb shell cmd uimode night yes; sleep 3; wait_for "Mia" 15; shot 7-dark
+
+# A new character, made from the questions.
+back; tap content-desc "New character"; sleep 1; tap text "Make a new character"; wait_for "their name" 15
+tap content-desc "What[^\"]*their name.?"; sleep 1; adb shell input text "Captain%sRye"
+tap content-desc "Who are they[^\"]*"; sleep 1; adb shell input text "a%sretired%spirate%swho%sruns%sa%sbakery"; back; shot 3-new-character
+for _ in 1 2 3 4 5 6; do if ui | grep -q 'text="Create"'; then break; fi; adb shell input swipe 500 1700 500 700 200; sleep 1; done; shot 4-new-character-end
+tap text Create; wait_for "Captain Rye" 15
+tap content-desc "Colors and background"; wait_for "Bookish" 15; tap text Soft; sleep 1; tap content-desc "Color 5"; sleep 2; shot 5-look
+back; tap content-desc "Open character"; wait_for "How they act" 15; shot 6-character
+tap text "When and how much they reply"; wait_for "Same as everyone" 15; tap text "Same as everyone"; sleep 1; tap text "Like a real person"; sleep 1; shot 7-timing
+back; back; wait_for "Captain Rye" 15
+tap class android.widget.EditText; sleep 1; adb shell input text "ahoy"; tap content-desc Send; wait_for "will reply around" 20; back; shot 8-waiting
+back; wait_for "Chats" 15; shot 9-inbox
+tap content-desc Settings; wait_for "AI model" 15; shot 10-settings; back
+adb shell cmd uimode night yes; sleep 3; tap content-desc "Mia[^\"]*"; wait_for "Mia" 15; shot 11-dark
+
 adb shell input keyevent KEYCODE_HOME; sleep 6
 after=$(ram); echo "RAM: $loaded KB loaded, $after KB after leaving"
 [ "$after" -lt "$loaded" ] || fail "The memory wasn't given back"
-adb shell am start -W -n $app/.ChatActivity; wait_for "resting until you text" 15
+
+# A reply that is due while the app is closed and its process is gone.
+adb shell am force-stop $app; settings "how=DELAY;from=1;to=1;most=1;combine=1"
+open_app; tap content-desc "Mia[^\"]*"; wait_for "Mia" 15; tap class android.widget.EditText; sleep 1; adb shell input text "text%sme%slater"; tap content-desc Send; wait_for "will reply around" 20
+adb shell input keyevent KEYCODE_HOME; sleep 3; adb shell am kill $app; sleep 1
+adb shell pidof $app > /dev/null && echo "(Android kept the app in memory)"
+for _ in $(seq 1 50); do if adb shell dumpsys notification --noredact | grep -q "android.title=String (Mia)"; then found=1; break; fi; sleep 5; done
+[ "${found:-}" ] || { adb shell dumpsys jobscheduler $app | head -60; fail "The reply never came while the app was closed"; }
+adb shell cmd statusbar expand-notifications; sleep 2; shot 12-notification; adb shell cmd statusbar collapse
 adb logcat -d | grep -A15 "FATAL EXCEPTION" && fail "The app crashed" || true
 echo "Phone test passed"

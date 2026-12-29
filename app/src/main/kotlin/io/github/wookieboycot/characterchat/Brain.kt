@@ -8,6 +8,7 @@ import android.content.Intent
 import android.os.BatteryManager
 import android.os.Debug
 import android.os.PowerManager
+import java.time.ZoneId
 import java.util.concurrent.Executors
 
 sealed interface BrainState {
@@ -17,6 +18,9 @@ sealed interface BrainState {
     data object Writing : BrainState
     data class Problem(val why: String) : BrainState
 }
+
+/** What a chat shows under the name. */
+data class Status(val text: String, val canHurry: Boolean = false)
 
 data class SpeedRow(val threads: Int, val readPerSecond: Double, val writePerSecond: Double)
 data class SpeedResult(val model: String, val loadSeconds: Double, val ramBefore: Double, val ramLoaded: Double, val ramAfter: Double,
@@ -34,8 +38,12 @@ class Brain(private val app: App) {
     @Volatile private var ticket = 0 // stop() changes it, and work that started with an older one gives up
     private var mine = 0
     private val stopping get() = ticket != mine
-    @Volatile private var asked = false
+    @Volatile private var jobs = 0 // rounds that are waiting or running
+    @Volatile var writingAs = 0L
+        private set
     private val startedFrom = HashMap<Long, Long>() // the oldest text that the model saw last time, for each character
+    private val failed = java.util.concurrent.ConcurrentHashMap<Long, Long>() // the text that a reply failed on; it isn't tried again by itself
+    private val states = java.io.File(app.noBackupFilesDir, "ready").apply { mkdirs() }
 
     val model get() = Models.byId(app.prefs.model)?.takeIf { app.downloads.ready(it) }
     val busy get() = state is BrainState.Loading || state is BrainState.Writing
@@ -53,30 +61,89 @@ class Brain(private val app: App) {
         return app.prefs.threads(m).takeIf { it in 1..cores } ?: (cores - 2).coerceIn(2, 6)
     }
 
-    /** Writes a reply to everything that has no answer yet. [force] skips the check for free memory. */
-    fun reply(person: Long, force: Boolean = false) {
-        if (asked) return
-        asked = true
+    // ---- deciding when to reply ----
+
+    fun saving(): Boolean {
+        if (app.getSystemService(PowerManager::class.java).isPowerSaveMode) return true
+        val below = app.prefs.saverBelow
+        if (below == 0) return false
+        val b = app.getSystemService(BatteryManager::class.java)
+        return b.getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY) < below && !b.isCharging
+    }
+    fun timing(p: Person) = if (saving()) p.saverTiming ?: app.prefs.saverTiming else p.timing ?: app.prefs.timing
+    fun quiet(p: Person) = p.quiet ?: app.prefs.quiet
+
+    private fun due(p: Person, waiting: List<Message>): Long? =
+        Plan.due(waiting.first().time, waiting.last().time, System.currentTimeMillis(), timing(p), quiet(p), app.visible, waiting.first().id, ZoneId.systemDefault())
+
+    private val look = Runnable { poke() }
+
+    /** Starts every reply whose time has come and plans the next one. Runs on the main thread. */
+    fun poke(done: (() -> Unit)? = null) {
+        app.main.removeCallbacks(look)
+        val now = System.currentTimeMillis()
+        val ready = ArrayList<Long>()
+        var next: Long? = null
+        for (p in app.store.people()) {
+            val waiting = app.store.waiting(p)
+            if (waiting.isEmpty() || failed[p.id] == waiting.last().id || modelFor(p) == null) continue
+            val at = due(p, waiting) ?: continue
+            if (at <= now) ready += p.id else next = minOf(next ?: at, at)
+        }
+        if (next != null) app.main.postDelayed(look, next - now)
+        ReplyJob.plan(app, next)
+        if (ready.isEmpty()) done?.invoke() else if (jobs == 0) round(ready, false, done) else done?.invoke()
+    }
+
+    /** Replies now, whatever the plan says. [force] skips the check for free memory. */
+    fun reply(person: Long, force: Boolean = false) { failed.remove(person); round(listOf(person), force, null) }
+
+    private fun round(people: List<Long>, force: Boolean, done: (() -> Unit)?) {
         val now = ticket
+        jobs++
         worker.execute {
             mine = now
-            if (stopping) return@execute
             try {
-                var upTo: Long? = null
-                do {
-                    asked = false
-                    val m = model ?: return@execute set(BrainState.Off)
-                    if (!load(m, force)) return@execute
-                    upTo = write(person, m, upTo)
-                } while (upTo != null && !stopping && state !is BrainState.Problem)
-                if (state is BrainState.Problem) free() else set(BrainState.On)
-            } catch (e: Exception) { free(); set(BrainState.Problem("Something went wrong while writing. Tap to try again")) }
-            finally { app.main.post { settle() } }
+                // One load does all the waiting replies, and the model that is loaded already goes first.
+                val all = people.mapNotNull { app.store.person(it) }.mapNotNull { p -> modelFor(p)?.let { p to it } }.sortedBy { (_, m) -> if (m == loaded) 0 else 1 }
+                for ((m, group) in all.groupBy({ it.second }, { it.first })) for (p in group) {
+                    if (stopping) break
+                    writingAs = p.id
+                    if (load(m, force)) while (!stopping && write(p.id, m)) Unit
+                    if (state is BrainState.Problem) app.store.person(p.id)?.let { q -> app.store.waiting(q).lastOrNull()?.let { failed[p.id] = it.id } }
+                }
+                if (state is BrainState.Problem) free() else set(if (handle != 0L) BrainState.On else BrainState.Off)
+            } catch (e: Exception) {
+                free(); people.forEach { id -> app.store.person(id)?.let { q -> app.store.waiting(q).lastOrNull()?.let { failed[id] = it.id } } }
+                set(BrainState.Problem("Something went wrong while writing. Tap to try again"))
+            } finally {
+                writingAs = 0
+                app.main.post { jobs--; done?.invoke(); settle(); if (jobs == 0) poke() }
+            }
         }
     }
 
+    /** Forgets what it knew about the chats, after a backup replaced them. */
+    fun startFresh() { stop(); failed.clear(); worker.execute { startedFrom.clear() }; poke() }
+
+    fun modelFor(p: Person) = Models.byId(p.model)?.takeIf { app.downloads.ready(it) } ?: model
+
+    fun status(p: Person): Status {
+        val s = state
+        if (writingAs == p.id) return if (s is BrainState.Loading) Status("waking up… ${(s.done * 100).toInt()}%") else Status("typing…")
+        val waiting = app.store.waiting(p)
+        if (waiting.isEmpty()) return if (modelFor(p) == null) Status("needs a model") else Status(if (s is BrainState.On || s is BrainState.Writing) "online" else "resting until you text")
+        if (s is BrainState.Problem || failed[p.id] == waiting.last().id) return Status("can't reply right now")
+        if (modelFor(p) == null) return Status("needs a model")
+        val at = due(p, waiting) ?: return Status("will reply when you're here")
+        if (at - System.currentTimeMillis() < 30_000) return Status(if (jobs > 0) "reading your text…" else "online")
+        val day = java.time.Instant.ofEpochMilli(at).atZone(ZoneId.systemDefault())
+        val time = android.text.format.DateFormat.getTimeFormat(app).format(java.util.Date(at))
+        return Status("will reply around " + (if (day.toLocalDate() == java.time.LocalDate.now()) time else "${day.dayOfWeek.getDisplayName(java.time.format.TextStyle.SHORT, java.util.Locale.US)} $time"), true)
+    }
+
     /** Stops the reply that is being written. The texts that are already sent stay. */
-    fun stop() = synchronized(this) { ticket++; asked = false; if (running != 0L) NativeEngine.cancel(running) }
+    fun stop() = synchronized(this) { ticket++; if (running != 0L) NativeEngine.cancel(running) }
 
     private fun load(m: Model, force: Boolean): Boolean {
         if (loaded == m && handle != 0L) return true
@@ -84,7 +151,7 @@ class Brain(private val app: App) {
         NativeEngine.problem?.let { set(BrainState.Problem(it)); return false }
         val memory = memory()
         if (!force && (memory.lowMemory || memory.availMem / 1e9 < m.needsFreeGb)) {
-            val other = if (m == Models.stheno) " or switch to Qwen3.5 4B" else ""
+            val other = if (m == Models.stheno && app.downloads.ready(Models.qwen)) " or switch to Qwen3.5 4B" else ""
             set(BrainState.Problem("Only %.1f GB of RAM is free, and %s needs about %.1f GB. Close some apps%s, or tap to try anyway".format(memory.availMem / 1e9, m.name, m.needsFreeGb, other)))
             return false
         }
@@ -113,39 +180,76 @@ class Brain(private val app: App) {
         handle = 0L; loaded = null
     }
 
-    /**
-     * Returns the newest text that the reply answers, or null when there was nothing to answer.
-     * [after] is what the previous round returned: texts that arrived while it was writing are newer than that.
-     */
-    private fun write(person: Long, m: Model, after: Long?): Long? {
+    /** Answers what is waiting. Returns true when more texts came in meanwhile that should be answered right away too. */
+    private fun write(person: Long, m: Model): Boolean {
+        val p = app.store.person(person) ?: return false
         val stored = app.store.messages(person, 400)
-        val open = if (after == null) stored.takeLastWhile { it.fromMe } else stored.filter { it.fromMe && it.id > after }
-        val last = open.lastOrNull() ?: return null
+        val open = stored.filter { it.fromMe && it.id > p.answered }
+        val last = open.lastOrNull() ?: return false
+        writingAs = person
         set(BrainState.Writing)
-        val who = app.store.person(person)
-        val texts = stored.filter { it !in open } + open // they can sit between the texts of the reply they interrupted
-        val system = Prompt.system(who.name, who.about)
-        val turns = texts.map { Turn(it.fromMe, it.text) }
-        val room = m.context - REPLY_TOKENS - 16
-        val start = Prompt.startThatFits(turns, texts.indexOfFirst { it.id >= (startedFrom[person] ?: 0) }.coerceAtLeast(0), room) {
-            NativeEngine.count(handle, Prompt.build(m.format, system, it).toByteArray())
+        val t = timing(p)
+        val texts = stored.filter { it !in open } + open // new ones can sit between the texts of the reply they interrupted
+        val byId = stored.associateBy { it.id }
+        val system = Prompt.system(p.persona, t.most)
+        val from = texts.indexOfFirst { it.id >= (startedFrom[person] ?: 0) }.coerceAtLeast(0)
+        // Notes depend on the text before, so they are worked out for the whole chat first.
+        val lines = texts.map { Line(it.fromMe, it.text, it.time, byId[it.answers]?.text) }
+        val most = if (p.long) LONG_TOKENS else REPLY_TOKENS
+        fun turns(start: Int) = Prompt.turns(lines.drop(start), open.size.coerceAtMost(lines.size - start), p.knowsTime, t.gap, t.gaps, ZoneId.systemDefault())
+        val start = Prompt.startThatFits(lines.map { Turn(it.fromMe, it.text) }, from, m.context - most - 16) { part ->
+            NativeEngine.count(handle, Prompt.build(m.format, system, turns(lines.size - part.size)).all.toByteArray())
         }
         startedFrom[person] = texts[start].id
-        val reply = ReplySplitter(who.name) { text ->
-            app.store.add(person, false, text)
+        val reply = ReplySplitter(p.name, if (t.most == 1) 1 else if (p.long) 8 else 4) { text ->
+            val id = app.store.add(person, false, text)
+            if (!app.visible) notify(p, text, id)
             app.changed()
-            if (!app.visible) notify(who, text)
         }
-        val problem = generate(m, Prompt.build(m.format, system, turns.drop(start)), REPLY_TOKENS, DoubleArray(6)) { !stopping && reply.add(it) }
-        if (!stopping) reply.finish()
-        if (problem.isNotEmpty()) set(BrainState.Problem("$problem. Tap to try again"))
-        else if (!stopping && reply.sent == 0) set(BrainState.Problem("${who.name} didn't know what to say. Tap to try again"))
-        return last.id
+        val problem = generate(m, Prompt.build(m.format, system, turns(start)), most, p.creative, DoubleArray(6)) { !stopping && reply.add(it) }
+        if (stopping) return false
+        reply.finish()
+        if (problem.isNotEmpty() || reply.sent == 0) {
+            set(BrainState.Problem(if (problem.isNotEmpty()) "$problem. Tap to try again" else "${p.name} didn't know what to say. Tap to try again"))
+            return false
+        }
+        app.store.answered(person, last.id)
+        val q = app.store.person(person) ?: return false
+        return app.store.waiting(q).isNotEmpty() && timing(q).how == When.NOW
     }
 
-    private fun generate(m: Model, prompt: String, most: Int, stats: DoubleArray, onPiece: (ByteArray) -> Boolean) =
-        NativeEngine.generate(handle, prompt.toByteArray(), m.temp, m.topK, m.topP, m.minP, m.repeat, most,
+    private fun generate(m: Model, prompt: Parts, most: Int, creative: Int, stats: DoubleArray, keep: Boolean = true, onPiece: (ByteArray) -> Boolean): String {
+        // The part about the character is kept on the phone once the model has read it.
+        val file = java.io.File(states, java.security.MessageDigest.getInstance("SHA-256").digest((m.id + m.sha256 + m.context + prompt.system).toByteArray()).joinToString("") { "%02x".format(it) }.take(40))
+        if (keep && file.exists()) file.setLastModified(System.currentTimeMillis())
+        val e = NativeEngine.generate(handle, prompt.system.toByteArray(), prompt.chat.toByteArray(), prompt.tail.toByteArray(), (if (keep) file.path else "").toByteArray(),
+            m.temp * floatArrayOf(0.75f, 1f, 1.15f)[creative], m.topK, m.topP, m.minP, m.repeat, most,
             object : NativeEngine.Pieces { override fun onPiece(piece: ByteArray) = onPiece(piece) }, stats)
+        states.listFiles()?.sortedByDescending { it.lastModified() }?.drop(12)?.forEach { it.delete() }
+        return e
+    }
+
+    /** One text from a character that isn't saved yet, so its voice can be heard first. */
+    fun sample(who: Person, onDone: (String?) -> Unit) {
+        val now = ticket
+        jobs++
+        worker.execute {
+            mine = now
+            val m = modelFor(who)
+            var text: String? = null
+            try {
+                if (m != null && !stopping && load(m, false)) {
+                    set(BrainState.Writing)
+                    val s = ReplySplitter(who.name, 3) { text = if (text == null) it else "$text\n$it" }
+                    val e = generate(m, Prompt.build(m.format, Prompt.system(who.persona, Timing.DECIDES), listOf(Turn(true, "hey! what are you up to tonight?"))), 160, who.creative, DoubleArray(6), false) { !stopping && s.add(it) }
+                    if (!stopping && e.isEmpty()) s.finish()
+                    set(BrainState.On)
+                }
+            } catch (e: Exception) { free(); set(BrainState.Off) } finally {
+                app.main.post { jobs--; onDone(text); settle(); if (jobs == 0) poke() }
+            }
+        }
+    }
 
     // ---- letting go of the memory ----
 
@@ -160,10 +264,10 @@ class Brain(private val app: App) {
     /** Decides when to unload. Runs on the main thread whenever something changes. */
     fun settle() {
         app.main.removeCallbacks(unloadLater); app.main.removeCallbacks(watch)
-        if (state != BrainState.On) return
+        if (jobs == 0) poke()
+        if (state != BrainState.On || jobs > 0) return
         app.main.postDelayed(watch, 15_000)
-        val saver = app.getSystemService(PowerManager::class.java).isPowerSaveMode
-        val how = if (saver) Unload.AFTER_REPLY else app.prefs.unload
+        val how = if (saving()) Unload.AFTER_REPLY else app.prefs.unload
         when {
             how == Unload.AFTER_REPLY -> unload()
             app.visible -> Unit
@@ -172,34 +276,40 @@ class Brain(private val app: App) {
         }
     }
 
-    fun unload() { worker.execute { if (!asked) { free(); set(BrainState.Off) } } }
+    fun unload() { worker.execute { if (jobs == 0) { free(); set(BrainState.Off) } } }
     fun clearProblem() { if (state is BrainState.Problem) unload() }
 
     // ---- speed test ----
 
     fun test(m: Model, onStep: (String) -> Unit, onDone: (SpeedResult?, String?) -> Unit) {
         val now = ticket
+        jobs++
         worker.execute {
             mine = now
+            try { runTest(m, onStep, onDone) } finally { app.main.post { jobs--; settle() } }
+        }
+    }
+
+    private fun runTest(m: Model, onStep: (String) -> Unit, onDone: (SpeedResult?, String?) -> Unit) {
             free()
             Thread.sleep(500)
             val before = ram(); val heat = heat()
             onStep("Loading ${m.name}…")
             val t = System.nanoTime()
-            if (!load(m, true)) { val why = (state as? BrainState.Problem)?.why; return@execute onDone(null, why ?: "Stopped") }
+            if (!load(m, true)) { val why = (state as? BrainState.Problem)?.why; return onDone(null, why ?: "Stopped") }
             val loadTime = (System.nanoTime() - t) / 1e9
             set(BrainState.Writing)
             val cores = Runtime.getRuntime().availableProcessors()
             val rows = ArrayList<SpeedRow>()
             var ramLoaded = 0.0
             val chat = (1..14).flatMap { listOf(Turn(true, "Tell me about day $it of the trip, and what you ate."), Turn(false, "Day $it was long but good. We walked by the lake and split a plate of fries.")) } + Turn(true, "Describe the whole trip again in one very long text.")
-            val prompt = Prompt.build(m.format, Prompt.system("Sam", "Sam likes to travel and never writes short texts."), chat)
+            val prompt = Prompt.build(m.format, Prompt.system(Persona("Sam", "Sam likes to travel and never writes short texts."), 0), chat)
             for (n in listOf(2, 4, 6, 8).filter { it <= cores }) {
                 if (stopping) break
                 onStep("Testing with $n processor cores…")
                 NativeEngine.setThreads(handle, n); NativeEngine.forget(handle)
                 val s = DoubleArray(6)
-                val problem = generate(m, prompt, 48, s) { !stopping }
+                val problem = generate(m, prompt, 48, 1, s, false) { !stopping }
                 if (problem.isNotEmpty()) break
                 ramLoaded = maxOf(ramLoaded, ram())
                 rows += SpeedRow(n, (s[0] - s[1]) / (s[3] / 1000).coerceAtLeast(0.001), s[2] / (s[4] / 1000).coerceAtLeast(0.001))
@@ -210,20 +320,20 @@ class Brain(private val app: App) {
             val battery = app.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             val thermal = app.getSystemService(PowerManager::class.java).currentThermalStatus
             onDone(SpeedResult(m.name, loadTime, before, ramLoaded, ram(), rows, heat, heatAfter, battery, thermal), null)
-        }
     }
 
     private fun memory() = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }
     private fun ram() = Debug.MemoryInfo().also { Debug.getMemoryInfo(it) }.totalPss / 1e6
     private fun heat() = (app.registerReceiver(null, android.content.IntentFilter(Intent.ACTION_BATTERY_CHANGED))?.getIntExtra(BatteryManager.EXTRA_TEMPERATURE, 0) ?: 0) / 10f
 
-    private fun notify(who: Person, text: String) {
-        val open = PendingIntent.getActivity(app, 1, Intent(app, ChatActivity::class.java), PendingIntent.FLAG_IMMUTABLE)
-        val n = Notification.Builder(app, App.REPLIES).setSmallIcon(R.drawable.ic_chat).setContentTitle(who.name).setContentText(text)
-            .setStyle(Notification.BigTextStyle().bigText(text)).setAutoCancel(true).setContentIntent(open)
+    private fun notify(p: Person, text: String, id: Long) {
+        val open = PendingIntent.getActivity(app, 100 + p.id.toInt(), ChatActivity.intent(app, p.id), PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT)
+        val unread = app.store.messages(p.id, 8).filter { !it.fromMe && it.id > p.seen && it.id <= id }.map { it.text }
+        val n = Notification.Builder(app, App.REPLIES).setSmallIcon(R.drawable.ic_chat).setContentTitle(p.name).setContentText(text)
+            .setStyle(Notification.BigTextStyle().bigText(unread.joinToString("\n"))).setAutoCancel(true).setContentIntent(open).setColor(p.color)
             .setVisibility(Notification.VISIBILITY_PRIVATE).build()
-        app.getSystemService(NotificationManager::class.java).notify(REPLY_NOTE, n)
+        app.getSystemService(NotificationManager::class.java).notify(REPLY_NOTE + p.id.toInt(), n)
     }
 
-    companion object { const val REPLY_TOKENS = 220; const val REPLY_NOTE = 10 }
+    companion object { const val REPLY_TOKENS = 220; const val LONG_TOKENS = 500; const val REPLY_NOTE = 1000 }
 }

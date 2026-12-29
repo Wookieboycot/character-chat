@@ -1,6 +1,7 @@
 """Makes a tiny model with random weights and a real vocabulary, so tests can run without a multi-gigabyte download.
 
-Its replies are nonsense. Usage: make_tiny_model.py <vocabulary.gguf> <out.gguf>
+Its replies are nonsense. Usage: make_tiny_model.py <vocabulary.gguf> <out.gguf> [shape.gguf]
+With a shape, the model has the same structure as that one, which is how the Qwen3.5 type gets tested.
 """
 import sys
 from pathlib import Path
@@ -10,9 +11,10 @@ import numpy as np
 sys.path.insert(0, str(Path(__file__).parent.parent / "third_party/llama.cpp/gguf-py"))
 import gguf  # noqa: E402
 
-source, out = sys.argv[1:]
+source, out = sys.argv[1:3]
+shape = gguf.GGUFReader(sys.argv[3]) if len(sys.argv) > 3 else None
 reader = gguf.GGUFReader(source)
-w = gguf.GGUFWriter(out, "llama")
+w = gguf.GGUFWriter(out, shape.fields["general.architecture"].contents() if shape else "llama")
 vocab = 0
 for name, field in reader.fields.items():
     if not name.startswith("tokenizer."):
@@ -22,6 +24,29 @@ for name, field in reader.fields.items():
     if name == "tokenizer.ggml.tokens":
         vocab = len(value)
     w.add_key_value(name, value, kind, field.types[-1] if kind == gguf.GGUFValueType.ARRAY else None)
+
+if shape:
+    for name, field in shape.fields.items():
+        if name.startswith(("GGUF.", "tokenizer.", "general.architecture")) or name.endswith(".vocab_size"):
+            continue
+        kind = field.types[0]
+        w.add_key_value(name, field.contents(), kind, field.types[-1] if kind == gguf.GGUFValueType.ARRAY else None)
+    w.add_vocab_size(vocab)
+    rng = np.random.default_rng(1)
+    for t in shape.tensors:
+        size = [int(x) for x in t.shape]
+        while len(size) > 1 and size[-1] == 1:
+            size.pop()
+        size = size[::-1]
+        data = np.array(t.data, np.float32).reshape(size)
+        if t.name in ("token_embd.weight", "output.weight"):
+            data = (rng.standard_normal((vocab, size[1])) * 0.05).astype(np.float32)
+        w.add_tensor(t.name, data)
+    w.write_header_to_file()
+    w.write_kv_data_to_file()
+    w.write_tensors_to_file()
+    w.close()
+    sys.exit()
 
 EMBD, HEADS, FF, LAYERS = 64, 2, 128, 2
 w.add_context_length(8192)

@@ -20,6 +20,31 @@ class Prefs(context: Context) {
         get() = p.getInt("unloadMinutes", 2)
         set(v) = p.edit().putInt("unloadMinutes", v.coerceIn(1, 240)).apply()
 
+    /** What every character does, unless it has its own settings. */
+    var timing: Timing
+        get() = Timing.load(p.getString("timing", null)) ?: Timing()
+        set(v) = p.edit().putString("timing", v.save()).apply()
+    var saverTiming: Timing
+        get() = Timing.load(p.getString("saverTiming", null)) ?: Timing.saver
+        set(v) = p.edit().putString("saverTiming", v.save()).apply()
+    var quiet: Quiet
+        get() = Quiet.load(p.getString("quiet", null)) ?: Quiet()
+        set(v) = p.edit().putString("quiet", v.save()).apply()
+    /** Below this battery level, the power saver settings apply too. 0 is off. */
+    var saverBelow: Int
+        get() = p.getInt("saverBelow", 0)
+        set(v) = p.edit().putInt("saverBelow", v.coerceIn(0, 99)).apply()
+    /** The background for characters that don't have their own. */
+    var background: Background
+        get() = Background.load(p.getString("background", null))
+        set(v) = p.edit().putString("background", v.save()).apply()
+
+    fun forBackup(): Map<String, String> = listOf("timing", "saverTiming", "quiet", "background").mapNotNull { k -> p.getString(k, null)?.let { k to it } }.toMap() + ("saverBelow" to "$saverBelow")
+    fun fromBackup(m: Map<String, String>) {
+        Timing.load(m["timing"])?.let { timing = it }; Timing.load(m["saverTiming"])?.let { saverTiming = it }; Quiet.load(m["quiet"])?.let { quiet = it }
+        m["background"]?.let { background = Background.load(it) }; m["saverBelow"]?.toIntOrNull()?.let { saverBelow = it }
+    }
+
     /** 0 until a speed test picks one. */
     fun threads(model: Model) = p.getInt("threads-${model.id}", 0)
     fun setThreads(model: Model, n: Int) = p.edit().putInt("threads-${model.id}", n).apply()

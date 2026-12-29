@@ -11,6 +11,9 @@ struct GenParams {
     uint32_t seed = LLAMA_DEFAULT_SEED;
 };
 
+// A chat in three parts. The first stays the same between replies, the second grows, and the last starts the reply.
+struct Prompt { std::string system, chat, tail; };
+
 struct GenStats {
     int prompt_tokens = 0, reused_tokens = 0, new_tokens = 0;
     double prompt_ms = 0, gen_ms = 0;
@@ -29,13 +32,21 @@ public:
     void cancel() { cancelled = true; }
     void forget(); // drops the processed text, for tests
     // on_piece gets raw bytes, which can end in the middle of a character. Returning false ends the reply.
-    std::string generate(const std::string & prompt, const GenParams & p,
+    // state_file keeps the processed system part, so switching between characters doesn't mean reading it again.
+    std::string generate(const Prompt & prompt, const std::string & state_file, const GenParams & p,
                          const std::function<bool(const std::string &)> & on_piece, GenStats & stats);
 private:
+    struct Checkpoint { size_t at; std::vector<uint8_t> data; };
+    int read(const std::vector<llama_token> & tokens, size_t from, size_t to);
+    size_t rewind(size_t to);
+    void checkpoint();
+    bool load_state(const std::string & file, const std::vector<llama_token> & tokens, size_t n);
+    void save_state(const std::string & file);
     std::vector<llama_token> tokenize(const std::string & text) const;
     llama_model * model = nullptr;
     llama_context * ctx = nullptr;
     const llama_vocab * vocab = nullptr;
     std::vector<llama_token> past; // what the model has already processed
+    std::vector<Checkpoint> checkpoints; // only for model types that can't step back by themselves
     std::atomic<bool> cancelled{false};
 };

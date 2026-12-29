@@ -3,6 +3,14 @@ package io.github.wookieboycot.characterchat
 /** One text in a chat, as the model sees it. */
 data class Turn(val fromMe: Boolean, val text: String)
 
+/** One text as it is stored. [answers] is the text that it was a direct reply to. */
+data class Line(val fromMe: Boolean, val text: String, val time: Long, val answers: String? = null)
+
+/** What the model gets to know about a character. */
+data class Persona(val name: String, val about: String, val story: String = "", val style: String = "", val long: Boolean = false)
+
+data class Parts(val system: String, val chat: String, val tail: String) { val all get() = system + chat + tail }
+
 enum class ChatFormat { LLAMA3, QWEN }
 
 /** Turns a character and a chat into the exact text that each model was trained on. */
@@ -11,13 +19,49 @@ object Prompt {
     private val markers = Regex("<\\|[^|<>]{0,40}\\|>|</?think>")
     fun clean(text: String) = text.replace(markers, "")
 
-    fun system(name: String, about: String) = buildString {
+    /** Everything about a character that stays the same between replies. */
+    fun system(p: Persona, most: Int) = buildString {
+        val name = p.name
         append("You are $name, texting with a friend. Stay in character as $name the whole time.\n")
-        if (about.isNotBlank()) append("\nAbout $name:\n${about.trim()}\n")
+        fun part(title: String, text: String) { if (text.isNotBlank()) append("\n$title:\n${text.trim()}\n") }
+        part("About $name", p.about)
+        part("Backstory", p.story)
+        part("How $name talks", p.style)
         append("\nHow $name texts:\n")
-        append("- Short, casual messages, like real texts. One to three sentences in most replies.\n")
-        append("- To send more than one text in a row, put each on its own line. Never more than four.\n")
+        if (p.long) append("- Longer messages are fine when there is something to say.\n")
+        else append("- Short, casual messages, like real texts. One to three sentences in most replies.\n")
+        append(when (most) {
+            1 -> "- Send exactly one text, on one line.\n"
+            Timing.FEW -> "- Send two to four texts in a row, each on its own line.\n"
+            else -> "- To send more than one text in a row, put each on its own line. Never more than four.\n"
+        })
         append("- Only write $name's side. Never write the friend's messages, and don't start with a name.\n")
+        append("- Notes in [square brackets] say when a text was sent or what it answers. Never write notes like that.\n")
+    }
+
+    /**
+     * Adds what a character may know about the times of the texts. The notes only depend on the texts themselves, so the
+     * same text always looks the same and the model doesn't have to read the chat again.
+     * The last [open] texts have no answer yet.
+     */
+    fun turns(lines: List<Line>, open: Int, knowsTime: Boolean, gap: Int, gaps: Gaps, zone: java.time.ZoneId): List<Turn> {
+        val firstOpen = lines.size - open
+        fun far(i: Int) = i > 0 && lines[i].time - lines[i - 1].time >= gap * 60_000L
+        val newest = (lines.size - 1 downTo firstOpen + 1).firstOrNull(::far) ?: firstOpen
+        val stamp = java.time.format.DateTimeFormatter.ofPattern("EEEE h:mm a", java.util.Locale.US)
+        val out = ArrayList<Turn>()
+        for ((i, l) in lines.withIndex()) {
+            if (gaps == Gaps.NEWEST && i in firstOpen until newest) continue
+            if (!l.fromMe) { out += Turn(false, l.text); continue }
+            val notes = ArrayList<String>()
+            val starts = i == 0 || !lines[i - 1].fromMe || far(i)
+            if (knowsTime && starts) notes += java.time.Instant.ofEpochMilli(l.time).atZone(zone).format(stamp)
+            if (far(i)) notes += "${Plan.span(((l.time - lines[i - 1].time) / 60_000).toInt().let { if (it >= 120) it / 60 * 60 else it })} later"
+            if (gaps == Gaps.FOCUS && i == newest && newest > firstOpen) notes += "answer this one, and only briefly mention the earlier ones"
+            if (l.answers != null) notes += "about: \"${l.answers.take(120)}\""
+            out += Turn(true, if (notes.isEmpty()) l.text else "[${notes.joinToString(", ")}] ${l.text}")
+        }
+        return out
     }
 
     /** Texts sent in a row by the same side become one turn, with a line for each. */
@@ -30,19 +74,21 @@ object Prompt {
         return out
     }
 
-    fun build(format: ChatFormat, system: String, texts: List<Turn>) = buildString {
+    /** The model reads the first part once for each character, then only what is new in the second. */
+    fun build(format: ChatFormat, system: String, texts: List<Turn>): Parts {
         fun turn(role: String, text: String) = when (format) {
-            ChatFormat.LLAMA3 -> append("<|start_header_id|>$role<|end_header_id|>\n\n${clean(text).trim()}<|eot_id|>")
-            ChatFormat.QWEN -> append("<|im_start|>$role\n${clean(text).trim()}<|im_end|>\n")
+            ChatFormat.LLAMA3 -> "<|start_header_id|>$role<|end_header_id|>\n\n${clean(text).trim()}<|eot_id|>"
+            ChatFormat.QWEN -> "<|im_start|>$role\n${clean(text).trim()}<|im_end|>\n"
         }
-        if (format == ChatFormat.LLAMA3) append("<|begin_of_text|>")
-        turn("system", system)
-        for (t in merge(texts)) turn(if (t.fromMe) "user" else "assistant", t.text)
-        when (format) {
-            ChatFormat.LLAMA3 -> append("<|start_header_id|>assistant<|end_header_id|>\n\n")
-            // An empty thinking part turns that mode off, which saves a lot of time and battery.
-            ChatFormat.QWEN -> append("<|im_start|>assistant\n<think>\n\n</think>\n\n")
-        }
+        return Parts(
+            (if (format == ChatFormat.LLAMA3) "<|begin_of_text|>" else "") + turn("system", system),
+            merge(texts).joinToString("") { turn(if (it.fromMe) "user" else "assistant", it.text) },
+            when (format) {
+                ChatFormat.LLAMA3 -> "<|start_header_id|>assistant<|end_header_id|>\n\n"
+                // An empty thinking part turns that mode off, which saves a lot of time and battery.
+                ChatFormat.QWEN -> "<|im_start|>assistant\n<think>\n\n</think>\n\n"
+            },
+        )
     }
 
     /**
@@ -94,6 +140,7 @@ class ReplySplitter(private val name: String, private val most: Int = 4, private
 
     private fun send(line: String) {
         var t = Prompt.clean(line).replace("\uFFFD", "").trim()
+        t = t.replace(Regex("^\\[[^\\]]{0,160}\\]\\s*"), "") // the model copied one of the notes
         if (t.startsWith("$name:", ignoreCase = true)) t = t.substring(name.length + 1).trim()
         if (t.length > 1 && t.first() == '"' && t.last() == '"' && t.count { it == '"' } == 2) t = t.substring(1, t.length - 1).trim()
         if (t.isEmpty()) return

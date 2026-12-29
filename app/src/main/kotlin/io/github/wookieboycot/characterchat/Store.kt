@@ -2,15 +2,46 @@ package io.github.wookieboycot.characterchat
 
 import android.content.ContentValues
 import android.content.Context
+import android.database.Cursor
 import android.database.sqlite.SQLiteDatabase
 import android.database.sqlite.SQLiteOpenHelper
+import org.json.JSONObject
 
-data class Person(val id: Long, val name: String, val about: String, val opening: String)
-data class Message(val id: Long, val person: Long, val fromMe: Boolean, val text: String, val time: Long)
+/** A picture behind the chat. The position is the middle of what shows, from 0 to 1. */
+data class Background(val file: String = "", val zoom: Float = 1f, val x: Float = 0.5f, val y: Float = 0.5f, val dim: Int = 35, val blur: Int = 0) {
+    fun save() = "$file;$zoom;$x;$y;$dim;$blur"
+    companion object {
+        fun load(t: String?): Background {
+            val p = t?.split(';')?.takeIf { it.size == 6 && Pictures.isName(it[0]) } ?: return Background()
+            fun f(i: Int, or: Float, r: ClosedFloatingPointRange<Float>) = p[i].toFloatOrNull()?.takeIf { it.isFinite() }?.coerceIn(r) ?: or
+            return Background(p[0], f(1, 1f, 1f..5f), f(2, 0.5f, 0f..1f), f(3, 0.5f, 0f..1f), p[4].toIntOrNull()?.coerceIn(0, 90) ?: 35, p[5].toIntOrNull()?.coerceIn(0, 40) ?: 0)
+        }
+    }
+}
+
+enum class Bubble(val label: String) { ROUND("Round"), SOFT("Soft"), SHARP("Sharp") }
+enum class Lettering(val label: String, val family: String) { PLAIN("Plain", "sans-serif"), SERIF("Bookish", "serif"), TYPED("Typed", "monospace"), LOOSE("Handwritten", "casual") }
+
+data class Person(
+    val id: Long = 0, val name: String, val about: String = "", val opening: String = "", val story: String = "", val style: String = "", val long: Boolean = false,
+    val creative: Int = 1, val color: Int = Colors.basic[0], val bubble: Bubble = Bubble.ROUND, val lettering: Lettering = Lettering.PLAIN,
+    val face: String = "", val background: Background = Background(),
+    val timing: Timing? = null, val saverTiming: Timing? = null, val quiet: Quiet? = null, val knowsTime: Boolean = false, val model: String = "",
+    val pinned: Boolean = false, val answered: Long = 0, val seen: Long = 0,
+) {
+    val persona get() = Persona(name, about, story, style, long)
+    /** What goes in the "more" column. New settings can be added without changing the database. */
+    fun more(): String = JSONObject().put("story", story).put("style", style).put("long", long).put("creative", creative).put("color", color).put("bubble", bubble.name)
+        .put("lettering", lettering.name).put("face", face).put("background", background.save()).put("timing", timing?.save() ?: "").put("saverTiming", saverTiming?.save() ?: "")
+        .put("quiet", quiet?.save() ?: "").put("knowsTime", knowsTime).put("model", model).toString()
+}
+
+data class Message(val id: Long, val person: Long, val fromMe: Boolean, val text: String, val time: Long, val reaction: String = "", val answers: Long = 0)
 data class NetEntry(val time: Long, val host: String, val why: String, val result: String)
+data class Chat(val person: Person, val last: Message?, val unread: Int)
 
 /** Chats, characters and the internet log. It all stays in the app's private storage. */
-class Store(private val context: Context) : SQLiteOpenHelper(context, "chats.db", null, 1) {
+class Store(private val context: Context) : SQLiteOpenHelper(context, FILE, null, VERSION) {
     override fun onConfigure(db: SQLiteDatabase) { db.setForeignKeyConstraintsEnabled(true) }
 
     override fun onCreate(db: SQLiteDatabase) {
@@ -24,32 +55,79 @@ class Store(private val context: Context) : SQLiteOpenHelper(context, "chats.db"
             put("about", "Mia is 26 and works nights at a record store. She is warm, quick and a little sarcastic. She loves old horror movies, bad puns and late-night diner food. She asks questions back, remembers what she is told, and says so when she disagrees.")
         })
         db.insertOrThrow("message", null, ContentValues().apply { put("person", 1); put("from_me", 0); put("text", opening); put("time", System.currentTimeMillis()) })
+        onUpgrade(db, 1, VERSION)
     }
 
-    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) = error("No upgrade from $old to $new")
-
-    fun person(id: Long): Person = readableDatabase.rawQuery("SELECT id, name, about, opening FROM person WHERE id = ?", arrayOf("$id")).use {
-        it.moveToFirst(); Person(it.getLong(0), it.getString(1), it.getString(2), it.getString(3))
+    override fun onUpgrade(db: SQLiteDatabase, old: Int, new: Int) {
+        // A copy from before the change, in case something goes wrong with it.
+        runCatching { val f = context.getDatabasePath(FILE); if (f.length() > 0) f.copyTo(java.io.File(context.noBackupFilesDir, "chats-before-$new.db"), true) }
+        if (old < 2) {
+            db.execSQL("ALTER TABLE person ADD COLUMN pinned INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE person ADD COLUMN answered INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE person ADD COLUMN seen INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("ALTER TABLE person ADD COLUMN more TEXT NOT NULL DEFAULT '{}'")
+            db.execSQL("ALTER TABLE message ADD COLUMN reaction TEXT NOT NULL DEFAULT ''")
+            db.execSQL("ALTER TABLE message ADD COLUMN answers INTEGER NOT NULL DEFAULT 0")
+            db.execSQL("UPDATE person SET answered = COALESCE((SELECT MAX(id) FROM message WHERE person = person.id AND from_me = 0), 0), seen = COALESCE((SELECT MAX(id) FROM message WHERE person = person.id), 0)")
+        }
     }
 
-    fun savePerson(p: Person) {
-        writableDatabase.update("person", ContentValues().apply { put("name", p.name); put("about", p.about); put("opening", p.opening) }, "id = ?", arrayOf("${p.id}"))
+    private fun Cursor.person(): Person {
+        val j = runCatching { JSONObject(getString(7)) }.getOrDefault(JSONObject())
+        fun name(k: String) = j.optString(k).takeIf(Pictures::isName) ?: ""
+        return Person(
+            getLong(0), getString(1), getString(2), getString(3), j.optString("story"), j.optString("style"), j.optBoolean("long"), j.optInt("creative", 1).coerceIn(0, 2),
+            Colors.readable(j.optInt("color", Colors.basic[0])), Bubble.entries.firstOrNull { it.name == j.optString("bubble") } ?: Bubble.ROUND,
+            Lettering.entries.firstOrNull { it.name == j.optString("lettering") } ?: Lettering.PLAIN, name("face"), Background.load(j.optString("background")),
+            Timing.load(j.optString("timing")), Timing.load(j.optString("saverTiming")), Quiet.load(j.optString("quiet")), j.optBoolean("knowsTime"), j.optString("model"),
+            getInt(4) == 1, getLong(5), getLong(6),
+        )
     }
+
+    fun people(): List<Person> = readableDatabase.rawQuery("SELECT $PERSON FROM person ORDER BY id", null).use { c -> buildList { while (c.moveToNext()) add(c.person()) } }
+    fun person(id: Long): Person? = readableDatabase.rawQuery("SELECT $PERSON FROM person WHERE id = ?", arrayOf("$id")).use { if (it.moveToFirst()) it.person() else null }
+
+    private fun values(p: Person) = ContentValues().apply { put("name", p.name); put("about", p.about); put("opening", p.opening); put("more", p.more()); put("pinned", if (p.pinned) 1 else 0) }
+
+    /** Saves the character itself. How far the chat is answered and read is kept apart, because a reply can arrive meanwhile. */
+    fun save(p: Person) { writableDatabase.update("person", values(p), "id = ?", arrayOf("${p.id}")) }
+
+    fun create(p: Person): Long {
+        val id = writableDatabase.insertOrThrow("person", null, values(p))
+        if (p.opening.isNotBlank()) add(id, false, p.opening)
+        seen(id)
+        return id
+    }
+    fun remove(id: Long) { writableDatabase.delete("person", "id = ?", arrayOf("$id")) }
+
+    fun answered(person: Long, upTo: Long) { writableDatabase.execSQL("UPDATE person SET answered = ? WHERE id = ?", arrayOf<Any>(upTo, person)) }
+    fun seen(person: Long) { writableDatabase.execSQL("UPDATE person SET seen = COALESCE((SELECT MAX(id) FROM message WHERE person = person.id), 0) WHERE id = ?", arrayOf<Any>(person)) }
+
+    fun inbox(): List<Chat> = people().map { p ->
+        val unread = readableDatabase.rawQuery("SELECT COUNT(*) FROM message WHERE person = ? AND from_me = 0 AND id > ?", arrayOf("${p.id}", "${p.seen}")).use { it.moveToFirst(); it.getInt(0) }
+        Chat(p, messages(p.id, 1).lastOrNull(), unread)
+    }.sortedWith(compareByDescending<Chat> { it.person.pinned }.thenByDescending { it.last?.time ?: 0 })
 
     fun messages(person: Long, most: Int = 2000): List<Message> = readableDatabase.rawQuery(
-        "SELECT id, from_me, text, time FROM (SELECT * FROM message WHERE person = ? ORDER BY id DESC LIMIT $most) ORDER BY id", arrayOf("$person"),
-    ).use { c -> buildList { while (c.moveToNext()) add(Message(c.getLong(0), person, c.getInt(1) == 1, c.getString(2), c.getLong(3))) } }
+        "SELECT id, from_me, text, time, reaction, answers FROM (SELECT * FROM message WHERE person = ? ORDER BY id DESC LIMIT $most) ORDER BY id", arrayOf("$person"),
+    ).use { c -> buildList { while (c.moveToNext()) add(Message(c.getLong(0), person, c.getInt(1) == 1, c.getString(2), c.getLong(3), c.getString(4), c.getLong(5))) } }
 
-    fun add(person: Long, fromMe: Boolean, text: String, time: Long = System.currentTimeMillis()): Long =
-        writableDatabase.insertOrThrow("message", null, ContentValues().apply { put("person", person); put("from_me", if (fromMe) 1 else 0); put("text", text); put("time", time) })
+    /** The texts that still need an answer. */
+    fun waiting(p: Person): List<Message> = messages(p.id, 200).filter { it.fromMe && it.id > p.answered }
+
+    fun add(person: Long, fromMe: Boolean, text: String, answers: Long = 0): Long = writableDatabase.insertOrThrow("message", null, ContentValues().apply {
+        put("person", person); put("from_me", if (fromMe) 1 else 0); put("text", text); put("time", System.currentTimeMillis()); put("answers", answers)
+    })
 
     fun edit(id: Long, text: String) { writableDatabase.update("message", ContentValues().apply { put("text", text) }, "id = ?", arrayOf("$id")) }
+    fun react(id: Long, with: String) { writableDatabase.update("message", ContentValues().apply { put("reaction", with) }, "id = ?", arrayOf("$id")) }
     fun delete(id: Long) { writableDatabase.delete("message", "id = ?", arrayOf("$id")) }
     fun deleteFrom(person: Long, id: Long) { writableDatabase.delete("message", "person = ? AND id >= ?", arrayOf("$person", "$id")) }
 
     fun clearChat(p: Person) {
         writableDatabase.delete("message", "person = ?", arrayOf("${p.id}"))
         if (p.opening.isNotBlank()) add(p.id, false, p.opening)
+        seen(p.id)
     }
 
     fun logNet(host: String, why: String, result: String) {
@@ -61,4 +139,9 @@ class Store(private val context: Context) : SQLiteOpenHelper(context, "chats.db"
         buildList { while (c.moveToNext()) add(NetEntry(c.getLong(0), c.getString(1), c.getString(2), c.getString(3))) }
     }
     fun clearNetLog() { writableDatabase.delete("net", null, null) }
+
+    companion object {
+        const val FILE = "chats.db"; const val VERSION = 2
+        private const val PERSON = "id, name, about, opening, pinned, answered, seen, more"
+    }
 }

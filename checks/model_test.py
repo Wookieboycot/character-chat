@@ -13,9 +13,9 @@ root = Path(__file__).parent.parent
 code = root / "app/src/main/kotlin/io/github/wookieboycot/characterchat"
 kotlin = (code / "Models.kt").read_text(encoding="utf-8")
 about = re.search(r'put\("about", "(.+?)"\)', (code / "Store.kt").read_text(encoding="utf-8"))[1]
-rules = (code / "ChatFormat.kt").read_text(encoding="utf-8")
-system = "".join(re.findall(r'append\("(.*?)"\)', rules.split("fun system")[1].split("fun merge")[0]))
-system = system.replace("${about.trim()}", about).replace("$name", "Mia").replace("\\n", "\n")
+rules = (code / "ChatFormat.kt").read_text(encoding="utf-8").split("fun system")[1].split("fun turns")[0]
+line = {k: re.search(rf'"(- {k}[^"]*?)\\n"', rules)[1].replace("$name", "Mia") for k in ("Short, casual", "To send more", "Only write", "Notes in")}
+system = f"You are Mia, texting with a friend. Stay in character as Mia the whole time.\n\nAbout Mia:\n{about}\n\nHow Mia texts:\n" + "\n".join(line.values())
 
 MODELS = {"stheno-8b": "hf.co/bartowski/L3-8B-Stheno-v3.2-GGUF:Q4_K_M", "qwen-4b": "hf.co/mradermacher/Huihui-Qwen3.5-4B-abliterated-i1-GGUF:i1-Q4_K_M"}
 TEXTS = ["hey its me from the show last night", "my dog is named Biscuit btw, he ate my left shoe today", "what movie should i watch tonight", "ugh i had the worst day at work", "do you remember what my dog did?"]

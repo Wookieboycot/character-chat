@@ -9,17 +9,20 @@ import android.content.ClipboardManager
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.graphics.Color
-import android.graphics.drawable.GradientDrawable
+import android.graphics.Typeface
 import android.os.Bundle
 import android.text.InputType
 import android.text.format.DateFormat
 import android.text.format.DateUtils
+import android.view.GestureDetector
 import android.view.Gravity
 import android.view.HapticFeedbackConstants
+import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.widget.BaseAdapter
 import android.widget.EditText
+import android.widget.FrameLayout
 import android.widget.ImageButton
 import android.widget.LinearLayout
 import android.widget.ListView
@@ -35,31 +38,45 @@ class ChatActivity : Activity() {
     private lateinit var banner: TextView
     private lateinit var faceHolder: LinearLayout
     private lateinit var person: Person
+    private lateinit var back: BackgroundView
+    private lateinit var quote: TextView
+    private var answering: Message? = null
+    private val clock = object : Runnable { override fun run() { update(); app.main.postDelayed(this, 20_000) } }
     private val rows = Rows()
     private val refresh = { update() }
 
     override fun onCreate(saved: Bundle?) {
         super.onCreate(saved)
-        look = Look(this)
+        person = app.store.person(intent.getLongExtra("person", 1)) ?: return finish()
+        look = Look(this, person.color)
         nameView = label("", 18, look.text, true); status = label("", 13, look.soft)
         faceHolder = LinearLayout(this)
         val header = row(this).apply {
-            setPadding(dp(16), dp(8), dp(8), dp(10))
+            setPadding(dp(6), dp(8), dp(8), dp(10))
+            addView(label("‹", 34, look.text).apply {
+                gravity = Gravity.CENTER; contentDescription = "All chats"; includeFontPadding = false
+                background = press(round(look.page, 24), look); setOnClickListener { leave() }
+            }, lp(dp(40), dp(48)))
             addView(row(context).apply {
                 addView(faceHolder)
                 addView(column(context).apply { addView(nameView); addView(status) }, lp(0, WRAP, 1f, left = dp(12)))
                 contentDescription = "Open character"
                 background = press(round(look.page, 16), look)
-                setOnClickListener { startActivity(Intent(context, PersonActivity::class.java)) }
+                setOnClickListener { startActivity(PersonActivity.intent(context, person.id)) }
+                sideways(this) { step -> nextPerson(step) }
             }, lp(0, WRAP, 1f))
-            addView(icon(R.drawable.ic_settings, "Settings", look.soft) { startActivity(Intent(context, SettingsActivity::class.java)) }, lp(dp(48), dp(48)))
+            addView(icon(R.drawable.ic_look, "Colors and background", look.soft) { startActivity(LookActivity.intent(context, person.id)) }, lp(dp(48), dp(48)))
         }
         list = ListView(this).apply {
             divider = null; selector = android.graphics.drawable.ColorDrawable(Color.TRANSPARENT); isVerticalScrollBarEnabled = false
             transcriptMode = ListView.TRANSCRIPT_MODE_NORMAL; isStackFromBottom = true; clipToPadding = false
             setPadding(dp(12), dp(8), dp(12), dp(8)); adapter = rows
-            setOnItemLongClickListener { v, _, at, _ -> (rows.items[at] as? Row.Bubble)?.let { v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); menu(it.m) }; true }
         }
+        quote = label("", 14, look.soft).apply {
+            background = press(round(look.theirs, 14), look); setPadding(dp(14), dp(9), dp(14), dp(9)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
+            visibility = View.GONE; setOnClickListener { answer(null) }
+        }
+        back = BackgroundView(this, look)
         banner = label("", 14, look.warnText).apply { background = press(round(look.warn, 16), look); setPadding(dp(16), dp(12), dp(16), dp(12)); visibility = View.GONE; maxLines = 6 }
         input = EditText(this).apply {
             hint = "Text message"; setHintTextColor(look.soft); setTextColor(look.text); textSize = 17f; maxLines = 6
@@ -72,10 +89,11 @@ class ChatActivity : Activity() {
         show(column(this).apply {
             addView(header)
             addView(View(context).apply { setBackgroundColor(look.line) }, lp(FILL, 1))
-            addView(list, lp(FILL, 0, 1f))
-            addView(banner, lp(FILL, WRAP, left = dp(12), right = dp(12), bottom = dp(6)))
+            addView(FrameLayout(context).apply { addView(back, FrameLayout.LayoutParams(FILL, FILL)); addView(list, FrameLayout.LayoutParams(FILL, FILL)) }, lp(FILL, 0, 1f))
+            addView(quote, lp(FILL, WRAP, left = dp(12), top = dp(6), right = dp(12)))
+            addView(banner, lp(FILL, WRAP, left = dp(12), right = dp(12), top = dp(6)))
             addView(row(context).apply {
-                gravity = Gravity.BOTTOM; setPadding(dp(12), dp(4), dp(12), dp(10))
+                gravity = Gravity.BOTTOM; setPadding(dp(12), dp(6), dp(12), dp(10))
                 addView(input, lp(0, WRAP, 1f)); addView(send, lp(dp(48), dp(48), left = dp(8)))
             })
         }, look)
@@ -90,37 +108,70 @@ class ChatActivity : Activity() {
 
     override fun onStart() {
         super.onStart()
-        app.listen(refresh); update()
-        getSystemService(NotificationManager::class.java).cancel(Brain.REPLY_NOTE)
+        if (isFinishing) return
+        app.listen(refresh); clock.run()
         app.updater.checkQuietly()
-        // A text that never got its answer, for example because the phone restarted.
-        if (app.brain.state is BrainState.Off && rows.messages.lastOrNull()?.fromMe == true) ask()
     }
-    override fun onStop() { super.onStop(); app.ignore(refresh) }
+    override fun onStop() { super.onStop(); app.ignore(refresh); app.main.removeCallbacks(clock) }
+
+    override fun onNewIntent(i: Intent) {
+        super.onNewIntent(i)
+        if (i.getLongExtra("person", 1) != person.id) { setIntent(i); recreate() }
+    }
+
+    @Deprecated("Deprecated in Java")
+    override fun onBackPressed() = leave()
+    /** A notification opens a chat by itself, so there may be no inbox underneath. */
+    private fun leave() { if (isTaskRoot) startActivity(Intent(this, InboxActivity::class.java)); finish() }
+
+    private fun nextPerson(step: Int) {
+        val all = app.store.inbox().map { it.person.id }
+        if (all.size < 2) return
+        startActivity(intent(this, all[(all.indexOf(person.id) + step + all.size) % all.size]).setFlags(0))
+        overrideActivityTransition(OVERRIDE_TRANSITION_OPEN, if (step > 0) R.anim.from_right else R.anim.from_left, if (step > 0) R.anim.to_left else R.anim.to_right)
+        finish()
+    }
 
     private fun update() {
-        person = app.store.person(1)
+        val old = person
+        person = app.store.person(person.id) ?: return finish()
+        if (person.color != old.color || person.lettering != old.lettering || person.bubble != old.bubble) return recreate()
         nameView.text = person.name
-        if (faceHolder.tag != person.name) { faceHolder.tag = person.name; faceHolder.removeAllViews(); faceHolder.addView(face(person.name, 42, look), lp(dp(42), dp(42))) }
+        val key = person.name + person.face
+        if (faceHolder.tag != key) { faceHolder.tag = key; faceHolder.removeAllViews(); faceHolder.addView(face(person, 42), lp(dp(42), dp(42))) }
+        back.show(if (person.background.file.isNotEmpty()) person.background else app.prefs.background) { rows.notifyDataSetChanged() }
         val s = app.brain.state
-        val model = app.brain.model
-        status.text = when (s) {
-            is BrainState.Writing -> "typing…"
-            is BrainState.Loading -> "waking up… ${(s.done * 100).toInt()}%"
-            is BrainState.Problem -> "can't reply right now"
-            is BrainState.On -> "online"
-            is BrainState.Off -> if (model == null) "needs a model" else "resting until you text"
-        }
-        val update = app.updater.state
+        val now = app.brain.status(person)
+        status.text = now.text + if (now.canHurry) " · tap to hurry" else ""
+        status.setTextColor(if (now.canHurry) look.accent else look.soft)
+        if (now.canHurry) status.setOnClickListener { ask() } else { status.setOnClickListener(null); status.isClickable = false }
+        val messages = app.store.messages(person.id)
+        val stuck = person.answered < (messages.lastOrNull { it.fromMe }?.id ?: 0)
         val (text, tap) = when {
-            s is BrainState.Problem -> s.why to { app.brain.clearProblem(); ask(true) }
-            model == null -> noModelText() to { startActivity(Intent(this, SettingsActivity::class.java)) }
-            update is UpdateState.Found -> "Version ${update.update.name} is ready. Tap to see what's new" to { startActivity(Intent(this, SettingsActivity::class.java)) }
+            s is BrainState.Problem && stuck -> s.why to { app.brain.clearProblem(); ask(true) }
+            app.brain.modelFor(person) == null -> noModelText() to { startActivity(Intent(this, SettingsActivity::class.java)) }
             else -> null to {}
         }
         banner.visibility = if (text == null) View.GONE else View.VISIBLE
         banner.text = text; banner.setOnClickListener { tap() }
-        rows.set(app.store.messages(1), s is BrainState.Writing)
+        rows.set(messages, app.brain.writingAs == person.id && s is BrainState.Writing)
+        app.store.seen(person.id)
+        getSystemService(NotificationManager::class.java).cancel(Brain.REPLY_NOTE + person.id.toInt())
+    }
+
+    /** The next text goes out as a reply to [m]. */
+    private fun answer(m: Message?) {
+        answering = m
+        quote.visibility = if (m == null) View.GONE else View.VISIBLE
+        if (m != null) {
+            quote.text = "Replying to ${if (m.fromMe) "yourself" else person.name}: ${m.text}"; quote.contentDescription = "${quote.text}. Tap to cancel"
+            input.requestFocus(); getSystemService(android.view.inputmethod.InputMethodManager::class.java).showSoftInput(input, 0)
+        }
+    }
+
+    private fun react(m: Message, with: String) {
+        list.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        app.store.react(m.id, if (m.reaction == with) "" else with); update()
     }
 
     private fun noModelText(): String {
@@ -138,19 +189,22 @@ class ChatActivity : Activity() {
         if (t.isEmpty()) return
         input.text.clear()
         send.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
-        app.store.add(1, true, t)
+        app.store.add(person.id, true, t, answering?.id ?: 0)
+        answer(null)
         update(); list.setSelection(rows.count - 1)
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && app.brain.model != null) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)
-        ask()
+        app.brain.poke()
     }
 
-    private fun ask(force: Boolean = false) { if (app.brain.model != null) app.brain.reply(1, force) }
+    private fun ask(force: Boolean = false) { if (app.brain.modelFor(person) != null) app.brain.reply(person.id, force) }
 
     private fun menu(m: Message) {
-        val names = mutableListOf("Copy", "Edit", "Delete")
-        if (app.brain.model != null) names += "Get a new reply"
+        val names = mutableListOf("React", "Reply", "Copy", "Edit", "Delete")
+        if (app.brain.modelFor(person) != null) names += "Get a new reply"
         AlertDialog.Builder(this).setItems(names.toTypedArray()) { _, i ->
             when (names[i]) {
+                "React" -> AlertDialog.Builder(this).setItems(REACTIONS) { _, r -> react(m, REACTIONS[r]) }.show()
+                "Reply" -> answer(m)
                 "Copy" -> getSystemService(ClipboardManager::class.java).setPrimaryClip(ClipData.newPlainText("Text", m.text))
                 "Edit" -> edit(m)
                 "Delete" -> { app.store.delete(m.id); update() }
@@ -175,7 +229,13 @@ class ChatActivity : Activity() {
         if (at < 0) return
         if (m.fromMe) { while (at + 1 < all.size && all[at + 1].fromMe) at++; at++ } else while (at > 0 && !all[at - 1].fromMe) at--
         if (at == 0) { AlertDialog.Builder(this).setMessage("This is how the chat starts, so there is nothing to reply to yet.").setPositiveButton("OK", null).show(); return }
-        val go = { app.brain.stop(); if (at < all.size) app.store.deleteFrom(1, all[at].id); update(); app.main.postDelayed({ ask() }, 150); Unit }
+        val go = {
+            app.brain.stop()
+            if (at < all.size) app.store.deleteFrom(person.id, all[at].id)
+            // Everything since the reply before this one is waiting for an answer again.
+            app.store.answered(person.id, all.take(at).lastOrNull { !it.fromMe }?.id ?: 0)
+            update(); ask()
+        }
         val later = all.drop(at).count { it.fromMe }
         if (later == 0) go() else AlertDialog.Builder(this).setMessage("This also deletes everything after it, including $later of your texts.")
             .setNegativeButton("Cancel", null).setPositiveButton("Delete and reply") { _, _ -> go() }.show()
@@ -191,6 +251,8 @@ class ChatActivity : Activity() {
         var items = emptyList<Row>(); private set
         var messages = emptyList<Message>(); private set
         private var shown = -1L // texts newer than this one pop in
+
+        fun at(id: Long) = messages.firstOrNull { it.id == id }
 
         fun set(all: List<Message>, typing: Boolean) {
             messages = all
@@ -221,6 +283,7 @@ class ChatActivity : Activity() {
 
         override fun getView(i: Int, old: View?, parent: ViewGroup): View = when (val r = items[i]) {
             is Row.Day -> (old as? TextView ?: label("", 12, look.soft, true).apply { gravity = Gravity.CENTER; setPadding(0, dp(16), 0, dp(10)) }).apply {
+                if (back.shows) setTextColor(look.text)
                 text = DateUtils.getRelativeTimeSpanString(r.time, System.currentTimeMillis(), DateUtils.DAY_IN_MILLIS, DateUtils.FORMAT_SHOW_WEEKDAY or DateUtils.FORMAT_SHOW_DATE)
             }
             is Row.Typing -> old ?: LinearLayout(this@ChatActivity).apply {
@@ -231,24 +294,28 @@ class ChatActivity : Activity() {
         }
 
         private fun bubble() = column(this@ChatActivity).apply {
-            addView(label("", 16.5f, look.text).apply { setPadding(dp(15), dp(9), dp(15), dp(10)); setLineSpacing(0f, 1.08f) }, lp(WRAP, WRAP))
+            addView(label("", 13, look.soft).apply { setPadding(dp(10), 0, dp(10), dp(3)); maxLines = 1; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(WRAP, WRAP))
+            addView(label("", 16.5f, look.text).apply { setPadding(dp(15), dp(9), dp(15), dp(10)); setLineSpacing(0f, 1.08f); typeface = Typeface.create(person.lettering.family, Typeface.NORMAL) }, lp(WRAP, WRAP))
+            addView(label("", 14, look.text).apply { setPadding(dp(8), dp(3), dp(8), dp(3)); background = round(look.page, 14) }, lp(WRAP, WRAP, left = dp(10), top = dp(-6), right = dp(10)))
             addView(label("", 11.5f, look.soft).apply { setPadding(dp(8), dp(3), dp(8), dp(2)) }, lp(WRAP, WRAP))
         }
 
         private fun fill(v: LinearLayout, r: Row.Bubble) {
-            val text = v.getChildAt(0) as TextView; val time = v.getChildAt(1) as TextView
+            val about = v.getChildAt(0) as TextView; val text = v.getChildAt(1) as TextView; val reaction = v.getChildAt(2) as TextView; val time = v.getChildAt(3) as TextView
+            val wide = (resources.displayMetrics.widthPixels * 0.76f).toInt()
             v.gravity = if (r.m.fromMe) Gravity.END else Gravity.START
             v.setPadding(0, if (r.first) dp(8) else dp(2), 0, 0)
-            text.text = r.m.text; text.maxWidth = (resources.displayMetrics.widthPixels * 0.76f).toInt()
+            val to = if (r.m.answers == 0L) null else at(r.m.answers)
+            about.visibility = if (to == null) View.GONE else View.VISIBLE; about.maxWidth = wide; about.text = "↩ ${to?.text}"
+            text.text = r.m.text; text.maxWidth = wide
             text.setTextColor(if (r.m.fromMe) Color.WHITE else look.text)
-            val big = dp(20).toFloat(); val small = dp(6).toFloat()
-            val top = if (r.first) big else small; val bottom = if (r.last) big else small
-            // Corners go clockwise from the top left. The side that faces its sender is tighter inside a group.
-            val c = if (r.m.fromMe) floatArrayOf(big, big, top, top, bottom, bottom, big, big) else floatArrayOf(top, top, big, big, big, big, bottom, bottom)
-            text.background = GradientDrawable().apply { setColor(if (r.m.fromMe) look.mine else look.theirs); cornerRadii = c }
+            text.background = bubble(person, r.m.fromMe, r.first, r.last, look)
+            reaction.text = r.m.reaction; reaction.visibility = if (r.m.reaction.isEmpty()) View.GONE else View.VISIBLE
+            val clock = DateFormat.getTimeFormat(this@ChatActivity).format(java.util.Date(r.m.time))
             time.visibility = if (r.last) View.VISIBLE else View.GONE
-            time.text = DateFormat.getTimeFormat(this@ChatActivity).format(java.util.Date(r.m.time))
-            v.contentDescription = "${if (r.m.fromMe) "You" else person.name}: ${r.m.text}, ${DateFormat.getTimeFormat(this@ChatActivity).format(java.util.Date(r.m.time))}"
+            time.text = clock; val clear = if (back.shows) look.text else look.soft; time.setTextColor(clear); about.setTextColor(clear)
+            v.contentDescription = "${if (r.m.fromMe) "You" else person.name}: ${r.m.text}, $clock" + if (r.m.reaction.isEmpty()) "" else ", reaction ${r.m.reaction}"
+            touches(v, r.m)
             text.animate().cancel(); text.scaleX = 1f; text.scaleY = 1f; text.alpha = 1f
             if (r.m.id > shown) {
                 shown = r.m.id
@@ -257,5 +324,53 @@ class ChatActivity : Activity() {
                 text.animate().scaleX(1f).scaleY(1f).alpha(1f).setDuration(220).setInterpolator(android.view.animation.OvershootInterpolator(1.6f)).start()
             }
         }
+
+        /** Swipe to reply, double-tap for a heart, press and hold for everything else. */
+        private fun touches(v: LinearLayout, m: Message) {
+            v.translationX = 0f
+            val g = GestureDetector(this@ChatActivity, object : GestureDetector.SimpleOnGestureListener() {
+                override fun onDown(e: MotionEvent) = true
+                override fun onDoubleTap(e: MotionEvent): Boolean { react(m, REACTIONS[0]); return true }
+                override fun onLongPress(e: MotionEvent) { v.performHapticFeedback(HapticFeedbackConstants.LONG_PRESS); menu(m) }
+            })
+            var startX = 0f; var startY = 0f; var sliding = false
+            val slop = android.view.ViewConfiguration.get(this@ChatActivity).scaledTouchSlop
+            v.setOnTouchListener { _, e ->
+                g.onTouchEvent(e)
+                when (e.actionMasked) {
+                    MotionEvent.ACTION_DOWN -> { startX = e.rawX; startY = e.rawY; sliding = false }
+                    MotionEvent.ACTION_MOVE -> {
+                        val dx = e.rawX - startX
+                        if (!sliding && dx > slop * 1.5f && dx > 2 * kotlin.math.abs(e.rawY - startY)) { sliding = true; list.requestDisallowInterceptTouchEvent(true); g.onTouchEvent(MotionEvent.obtain(e).apply { action = MotionEvent.ACTION_CANCEL }) }
+                        if (sliding) { val was = v.translationX; v.translationX = (dx - slop).coerceIn(0f, dp(72).toFloat()); if (was < dp(56) && v.translationX >= dp(56)) v.performHapticFeedback(HapticFeedbackConstants.GESTURE_THRESHOLD_ACTIVATE) }
+                    }
+                    MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> if (sliding) { if (e.actionMasked == MotionEvent.ACTION_UP && v.translationX >= dp(56)) answer(m); v.animate().translationX(0f).setDuration(150).start(); sliding = false }
+                }
+                true
+            }
+            v.setOnClickListener(null)
+            v.accessibilityDelegate = object : View.AccessibilityDelegate() {
+                override fun onInitializeAccessibilityNodeInfo(h: View, i: android.view.accessibility.AccessibilityNodeInfo) {
+                    super.onInitializeAccessibilityNodeInfo(h, i); i.addAction(android.view.accessibility.AccessibilityNodeInfo.AccessibilityAction(android.R.id.edit, "Open the menu"))
+                }
+                override fun performAccessibilityAction(h: View, a: Int, b: Bundle?): Boolean { if (a == android.R.id.edit) { menu(m); return true }; return super.performAccessibilityAction(h, a, b) }
+            }
+        }
     }
+
+    companion object {
+        private val REACTIONS = arrayOf("❤️", "👍", "👎", "😂", "😮", "😢")
+        fun intent(c: android.content.Context, person: Long): Intent = Intent(c, ChatActivity::class.java).putExtra("person", person).setData(android.net.Uri.parse("chat:$person")).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP)
+    }
+}
+
+/** Calls [go] with 1 or -1 when somebody swipes over [v]. Taps still work. */
+fun sideways(v: View, go: (Int) -> Unit) {
+    val g = GestureDetector(v.context, object : GestureDetector.SimpleOnGestureListener() {
+        override fun onFling(a: MotionEvent?, b: MotionEvent, x: Float, y: Float): Boolean {
+            if (a == null || kotlin.math.abs(b.x - a.x) < v.context.dp(48) || kotlin.math.abs(x) < kotlin.math.abs(y)) return false
+            go(if (x < 0) 1 else -1); return true
+        }
+    })
+    v.setOnTouchListener { _, e -> if (g.onTouchEvent(e)) { v.isPressed = false; true } else false }
 }
