@@ -199,4 +199,62 @@ class LogicTest {
         assertTrue(Limits.ownCopyFits(Models.stheno.gigabytes, 15400, 36)) // no limits before Android 17
         assertTrue(Limits.ownCopyFits(Models.stheno.gigabytes, 23000, 37)); assertFalse(Limits.ownCopyFits(Models.qwen.gigabytes, 7500, 37))
     }
+
+    // ---- the notebook ----
+
+    private fun note(id: Long, text: String, kind: Kind = Kind.FACT, time: Long = id, pinned: Boolean = false) = Note(id, 1, kind, text, time, pinned)
+
+    @Test fun thingsAskedForDirectly() {
+        fun a(t: String) = Notebook.asked(t).map { it.second }
+        assertEquals(listOf("said to remember: my sister is allergic to nuts"), a("remember that my sister is allergic to nuts."))
+        assertEquals(listOf("said to remember: i work saturdays"), a("Please don’t forget i work saturdays"))
+        assertEquals(listOf("wants to be called Alex"), a("just call me alex"))
+        assertEquals(listOf("wants to be called Alex"), a("my name is Alex and i like pizza"))
+        assertEquals(Kind.STYLE to "asked: \"stop using so many emojis\"", Notebook.asked("stop using so many emojis!").single())
+        assertEquals(1, a("don't talk like that").size); assertEquals(1, a("please never call me dude").size); assertEquals(1, a("shorter texts please").size)
+        for (no in listOf("do you remember my dog?", "remember when we went to the lake", "remember the time i fell", "call me later", "call me when you're home", "i don't use slang at work", "hey what's up",
+            "my dad never texts me back", "don't worry about it", "can you call me a cab?", "i need to stop working so much")) assertEquals(no, emptyList<String>(), a(no))
+    }
+
+    private val chat = "Friend: my dog is named Biscuit btw, he ate my left shoe today\nMia: omg not the shoe\nFriend: ugh i had the worst day at work, the freezer broke"
+
+    @Test fun notesFromTheModel() {
+        val n = Notebook.read("Here are the notes:\n- FACT: The friend has a dog named Biscuit.\n**EVENT:** the dog ate a shoe\n2. fact: their dog's name is Biscuit\nSTYLE: work\nblah", chat)
+        assertEquals(listOf(Kind.FACT to "has a dog named Biscuit", Kind.EVENT to "the dog ate a shoe", Kind.FACT to "their dog's name is Biscuit", Kind.STYLE to "work"), n)
+        // Made up, copied from the examples, or empty.
+        assertEquals(emptyList<Any>(), Notebook.read("FACT: lives in Paris with a parrot\nFACT: has a sister named Dana\nNOTHING\nFACT: nothing\nEVENT: missed the bus and walked home in the rain", chat))
+        assertEquals("their job is boring", Notebook.tidy("The friend's job is boring."))
+    }
+
+    @Test fun sameNotes() {
+        assertTrue(Notebook.same("has a dog named Biscuit", "their dog is named Biscuit")); assertTrue(Notebook.same("works nights", "works at night"))
+        assertFalse(Notebook.same("has a dog named Biscuit", "has a cat named Waffles")); assertFalse(Notebook.same("likes horror movies", "hates horror books"))
+    }
+
+    @Test fun lookingThingsUp() {
+        val notes = listOf(note(1, "has a dog named Biscuit"), note(2, "works at a warehouse on weekends"), note(3, "loves old horror movies"), note(4, "the freezer broke at work", Kind.EVENT), note(5, "is allergic to peanuts"), note(6, "went hiking with two dogs", Kind.EVENT))
+        fun f(now: String, before: String = "") = Notebook.find(now, before, notes, 3).map { it.id }
+        assertEquals(1L, f("what was biscuit up to").first()); assertEquals(setOf(1L, 6L), f("do you like dogs?").toSet())
+        assertEquals(setOf(2L, 4L), f("working again today").toSet()); assertEquals(listOf(3L), f("any movie ideas?"))
+        assertEquals(emptyList<Long>(), f("lol yeah")); assertEquals(listOf(5L), f("should i eat it", "i bought peanut butter cups"))
+        assertEquals(listOf(3L, 1L), f("movie night", "me and biscuit on the couch")) // the newest text counts most
+    }
+
+    @Test fun whatIsAlwaysInMind() {
+        val many = (1L..60).map { note(it, "fact number $it about something long enough to matter") } + note(61, "pinned one", time = 0, pinned = true) + note(62, "short answers", Kind.STYLE) + note(63, "went out", Kind.EVENT)
+        val c = Notebook.core(many)
+        assertTrue(c.any { it.id == 61L } && c.any { it.id == 62L } && c.any { it.id == 60L } && c.none { it.id == 63L || it.id == 1L }); assertTrue(c.sumOf { it.text.length } <= 1100)
+        val s = Prompt.system(Persona("Mia", "x"), 0, c)
+        assertTrue("What Mia knows about the friend:" in s && "How the friend wants Mia to text:\n- short answers" in s)
+        assertFalse("knows about" in Prompt.system(Persona("Mia", "x"), 0))
+    }
+
+    @Test fun reminders() {
+        val now = t("2026-12-28T12:00")
+        val r = Notebook.reminder("Mia", listOf(note(1, "ate sushi", Kind.EVENT, t("2026-12-27T23:00")), note(2, "has a dog")), listOf("haha yes"), emptyList(), now, zone)
+        assertTrue("- ate sushi (yesterday)\n- has a dog" in r && "liked:\n- \"haha yes\"" in r && "didn't like" !in r); assertEquals("", Notebook.reminder("Mia", emptyList(), emptyList(), emptyList(), now, zone))
+        val p = Prompt.build(ChatFormat.QWEN, "s", listOf(Turn(true, "hey")), r)
+        assertFalse("sushi" in p.system + p.chat); assertTrue(p.tail.startsWith("<|im_start|>system\n") && p.tail.endsWith("</think>\n\n"))
+        assertEquals("3 weeks ago", Notebook.ago(t("2026-12-01T12:00"), now + 0, zone))
+    }
 }

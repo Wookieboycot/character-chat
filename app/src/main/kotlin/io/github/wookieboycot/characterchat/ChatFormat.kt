@@ -19,14 +19,16 @@ object Prompt {
     private val markers = Regex("<\\|[^|<>]{0,40}\\|>|</?think>")
     fun clean(text: String) = text.replace(markers, "")
 
-    /** Everything about a character that stays the same between replies. */
-    fun system(p: Persona, most: Int) = buildString {
+    /** Everything about a character that stays the same between replies. [core] is what it always remembers. */
+    fun system(p: Persona, most: Int, core: List<Note> = emptyList()) = buildString {
         val name = p.name
         append("You are $name, texting with a friend. Stay in character as $name the whole time.\n")
         fun part(title: String, text: String) { if (text.isNotBlank()) append("\n$title:\n${text.trim()}\n") }
         part("About $name", p.about)
         part("Backstory", p.story)
         part("How $name talks", p.style)
+        part("What $name knows about the friend", core.filter { it.kind != Kind.STYLE }.joinToString("\n") { "- ${it.text}" })
+        part("How the friend wants $name to text", core.filter { it.kind == Kind.STYLE }.joinToString("\n") { "- ${it.text}" })
         append("\nHow $name texts:\n")
         if (p.long) append("- Longer messages are fine when there is something to say.\n")
         else append("- Short, casual messages, like real texts. One to three sentences in most replies.\n")
@@ -75,7 +77,7 @@ object Prompt {
     }
 
     /** The model reads the first part once for each character, then only what is new in the second. */
-    fun build(format: ChatFormat, system: String, texts: List<Turn>): Parts {
+    fun build(format: ChatFormat, system: String, texts: List<Turn>, reminder: String = ""): Parts {
         fun turn(role: String, text: String) = when (format) {
             ChatFormat.LLAMA3 -> "<|start_header_id|>$role<|end_header_id|>\n\n${clean(text).trim()}<|eot_id|>"
             ChatFormat.QWEN -> "<|im_start|>$role\n${clean(text).trim()}<|im_end|>\n"
@@ -83,7 +85,8 @@ object Prompt {
         return Parts(
             (if (format == ChatFormat.LLAMA3) "<|begin_of_text|>" else "") + turn("system", system),
             merge(texts).joinToString("") { turn(if (it.fromMe) "user" else "assistant", it.text) },
-            when (format) {
+            // The reminder is different every time, so it comes after everything that can be kept.
+            (if (reminder.isEmpty()) "" else turn("system", reminder)) + when (format) {
                 ChatFormat.LLAMA3 -> "<|start_header_id|>assistant<|end_header_id|>\n\n"
                 // An empty thinking part turns that mode off, which saves a lot of time and battery.
                 ChatFormat.QWEN -> "<|im_start|>assistant\n<think>\n\n</think>\n\n"

@@ -60,6 +60,19 @@ for id_, name in MODELS.items():
         if problems:
             failed = True
             print("     PROBLEM: " + ", ".join(problems))
+    # The notebook: what does the model write down about this chat?
+    book = (code / "Notebook.kt").read_text(encoding="utf-8")
+    ask = book.split('fun instructions')[1].split('"""')[1].replace("$name", "Mia").strip()
+    chat = "The chat:\n" + "\n".join(("Friend: " if r == "user" else "Mia: ") + t.replace("\n", " ") for r, t in turns) + "\n\nWrite the new notes now."
+    head = "" if qwen else "<|begin_of_text|>"
+    for role, text in (("system", ask), ("user", chat)):
+        head += f"<|im_start|>{role}\n{text}<|im_end|>\n" if qwen else f"<|start_header_id|>{role}<|end_header_id|>\n\n{text}<|eot_id|>"
+    head += "<|im_start|>assistant\n<think>\n\n</think>\n\n" if qwen else "<|start_header_id|>assistant<|end_header_id|>\n\n"
+    r = call("/api/generate", {"model": name, "prompt": head, "raw": True, "stream": False, "options": {"temperature": 0.2, "num_predict": 260, "num_ctx": context, "seed": 7}})
+    print("\nNotebook:\n" + r["response"].strip())
+    if not re.search(r"(?im)^\W*(FACT|EVENT)\W*:.*(biscuit|dog)", r["response"]):
+        failed = True
+        print("     PROBLEM: it didn't write down the dog")
     call("/api/generate", {"model": name, "keep_alive": 0})
 print("\nSome replies need a look" if failed else "\nEvery reply was fine")
 sys.exit(failed)

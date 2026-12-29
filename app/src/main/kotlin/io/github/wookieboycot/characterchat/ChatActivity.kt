@@ -40,6 +40,8 @@ class ChatActivity : Activity() {
     private lateinit var person: Person
     private lateinit var back: BackgroundView
     private lateinit var quote: TextView
+    private lateinit var learned: LinearLayout
+    private var fresh = emptyList<Note>()
     private var answering: Message? = null
     private val clock = object : Runnable { override fun run() { update(); app.main.postDelayed(this, 20_000) } }
     private val rows = Rows()
@@ -77,6 +79,7 @@ class ChatActivity : Activity() {
             background = press(round(look.theirs, 14), look); setPadding(dp(14), dp(9), dp(14), dp(9)); maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END
             visibility = View.GONE; setOnClickListener { answer(null) }
         }
+        learned = row(this).apply { background = round(look.theirs, 14); setPadding(dp(14), dp(2), dp(4), dp(2)); visibility = View.GONE }
         back = BackgroundView(this, look)
         banner = label("", 14, look.warnText).apply { background = press(round(look.warn, 16), look); setPadding(dp(16), dp(12), dp(16), dp(12)); visibility = View.GONE; maxLines = 6 }
         input = EditText(this).apply {
@@ -91,6 +94,7 @@ class ChatActivity : Activity() {
             addView(header)
             addView(View(context).apply { setBackgroundColor(look.line) }, lp(FILL, 1))
             addView(FrameLayout(context).apply { addView(back, FrameLayout.LayoutParams(FILL, FILL)); addView(list, FrameLayout.LayoutParams(FILL, FILL)) }, lp(FILL, 0, 1f))
+            addView(learned, lp(FILL, WRAP, left = dp(12), top = dp(6), right = dp(12)))
             addView(quote, lp(FILL, WRAP, left = dp(12), top = dp(6), right = dp(12)))
             addView(banner, lp(FILL, WRAP, left = dp(12), right = dp(12), top = dp(6)))
             addView(row(context).apply {
@@ -153,9 +157,25 @@ class ChatActivity : Activity() {
         }
         banner.visibility = if (text == null) View.GONE else View.VISIBLE
         banner.text = text; banner.setOnClickListener { tap() }
+        val new = app.store.notes(person.id).filter { it.fresh }
+        if (new != fresh) { fresh = new; showLearned() }
         rows.set(messages, app.brain.writingAs == person.id && s is BrainState.Writing)
         app.store.seen(person.id)
         getSystemService(NotificationManager::class.java).cancel(Brain.REPLY_NOTE + person.id.toInt())
+    }
+
+    /** Says what was just remembered, with a way to take it back. */
+    private fun showLearned() {
+        learned.removeAllViews()
+        learned.visibility = if (fresh.isEmpty()) View.GONE else View.VISIBLE
+        if (fresh.isEmpty()) return
+        val one = fresh.singleOrNull()
+        val text = if (one != null) "${person.name} will remember: ${one.text}" else "${person.name} remembered ${fresh.size} new things"
+        fun small(t: String, about: String, go: () -> Unit) = learned.addView(label(t, 14, look.accent, true).apply { gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(48); setPadding(dp(8), 0, dp(8), 0); contentDescription = about; setOnClickListener { go() } })
+        learned.addView(label(text, 14, look.text).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(0, WRAP, 1f))
+        if (one != null) small("Undo", "Don't remember this") { app.store.forget(one.id); update() }
+        small(if (one != null) "Fix" else "See", "Open the notebook") { startActivity(NotebookActivity.intent(this, person.id)) }
+        small("✕", "Hide") { app.store.notFresh(person.id); update() }
     }
 
     /** The next text goes out as a reply to [m]. */
@@ -188,7 +208,9 @@ class ChatActivity : Activity() {
         if (t.isEmpty()) return
         input.text.clear()
         send.performHapticFeedback(HapticFeedbackConstants.CONFIRM)
+        app.store.notFresh(person.id)
         app.store.add(person.id, true, t, answering?.id ?: 0)
+        if (person.learns) for ((kind, note) in Notebook.asked(t)) app.store.remember(person.id, kind, note, true)
         answer(null)
         update(); list.setSelection(rows.count - 1)
         if (checkSelfPermission(Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED && app.brain.model != null) requestPermissions(arrayOf(Manifest.permission.POST_NOTIFICATIONS), 1)

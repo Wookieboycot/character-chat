@@ -27,13 +27,13 @@ data class Person(
     val creative: Int = 1, val color: Int = Colors.basic[0], val bubble: Bubble = Bubble.ROUND, val lettering: Lettering = Lettering.PLAIN,
     val face: String = "", val background: Background = Background(),
     val timing: Timing? = null, val saverTiming: Timing? = null, val quiet: Quiet? = null, val knowsTime: Boolean = false, val model: String = "",
-    val pinned: Boolean = false, val answered: Long = 0, val seen: Long = 0,
+    val pinned: Boolean = false, val answered: Long = 0, val seen: Long = 0, val learned: Long = 0, val learns: Boolean = true,
 ) {
     val persona get() = Persona(name, about, story, style, long)
     /** What goes in the "more" column. New settings can be added without changing the database. */
     fun more(): String = JSONObject().put("story", story).put("style", style).put("long", long).put("creative", creative).put("color", color).put("bubble", bubble.name)
         .put("lettering", lettering.name).put("face", face).put("background", background.save()).put("timing", timing?.save() ?: "").put("saverTiming", saverTiming?.save() ?: "")
-        .put("quiet", quiet?.save() ?: "").put("knowsTime", knowsTime).put("model", model).toString()
+        .put("quiet", quiet?.save() ?: "").put("knowsTime", knowsTime).put("model", model).put("learns", learns).toString()
 }
 
 data class Message(val id: Long, val person: Long, val fromMe: Boolean, val text: String, val time: Long, val reaction: String = "", val answers: Long = 0)
@@ -70,7 +70,40 @@ class Store(private val context: Context) : SQLiteOpenHelper(context, FILE, null
             db.execSQL("ALTER TABLE message ADD COLUMN answers INTEGER NOT NULL DEFAULT 0")
             db.execSQL("UPDATE person SET answered = COALESCE((SELECT MAX(id) FROM message WHERE person = person.id AND from_me = 0), 0), seen = COALESCE((SELECT MAX(id) FROM message WHERE person = person.id), 0)")
         }
+        if (old < 3) {
+            db.execSQL("CREATE TABLE note (id INTEGER PRIMARY KEY AUTOINCREMENT, person INTEGER NOT NULL REFERENCES person(id) ON DELETE CASCADE, kind TEXT NOT NULL, text TEXT NOT NULL, time INTEGER NOT NULL, pinned INTEGER NOT NULL DEFAULT 0, fresh INTEGER NOT NULL DEFAULT 0)")
+            db.execSQL("CREATE INDEX note_person ON note(person)")
+            db.execSQL("ALTER TABLE person ADD COLUMN learned INTEGER NOT NULL DEFAULT 0")
+        }
     }
+
+    // ---- the notebook ----
+
+    private fun Cursor.note() = Note(getLong(0), getLong(1), Kind.entries.firstOrNull { it.name == getString(2) } ?: Kind.FACT, getString(3), getLong(4), getInt(5) == 1, getInt(6) == 1)
+    fun notes(person: Long): List<Note> = readableDatabase.rawQuery("SELECT id, person, kind, text, time, pinned, fresh FROM note WHERE person = ? ORDER BY id", arrayOf("$person")).use { c -> buildList { while (c.moveToNext()) add(c.note()) } }
+
+    /** Adds a note, unless it is already there. Saying something again makes the old note count as new. Returns whether it was added. */
+    fun remember(person: Long, kind: Kind, text: String, fresh: Boolean): Boolean {
+        val old = notes(person).firstOrNull { it.kind == kind && Notebook.same(it.text, text) }
+        if (old != null) { writableDatabase.execSQL("UPDATE note SET time = ? WHERE id = ?", arrayOf<Any>(System.currentTimeMillis(), old.id)); return false }
+        writableDatabase.insertOrThrow("note", null, ContentValues().apply { put("person", person); put("kind", kind.name); put("text", text); put("time", System.currentTimeMillis()); put("fresh", if (fresh) 1 else 0) })
+        // Very old notes that nobody pinned make room, so that a notebook never grows without end.
+        writableDatabase.execSQL("DELETE FROM note WHERE person = ? AND pinned = 0 AND id NOT IN (SELECT id FROM note WHERE person = ? ORDER BY pinned DESC, time DESC LIMIT 600)", arrayOf<Any>(person, person))
+        return true
+    }
+    fun change(n: Note) { writableDatabase.update("note", ContentValues().apply { put("kind", n.kind.name); put("text", n.text); put("pinned", if (n.pinned) 1 else 0) }, "id = ?", arrayOf("${n.id}")) }
+    fun forget(id: Long) { writableDatabase.delete("note", "id = ?", arrayOf("$id")) }
+    fun forgetAll(person: Long) { writableDatabase.delete("note", "person = ?", arrayOf("$person")) }
+    fun notFresh(person: Long) { writableDatabase.execSQL("UPDATE note SET fresh = 0 WHERE person = ? AND fresh = 1", arrayOf<Any>(person)) }
+    fun learned(person: Long, upTo: Long) { writableDatabase.execSQL("UPDATE person SET learned = ? WHERE id = ?", arrayOf<Any>(upTo, person)) }
+
+    /** The texts that nothing has been learned from yet, oldest first. */
+    fun unlearned(p: Person): List<Message> = messages(p.id).filter { it.id > p.learned }
+
+    /** The newest texts from a character that got one of these reactions. */
+    fun reactedTo(person: Long, with: Set<String>, most: Int): List<String> = readableDatabase.rawQuery(
+        "SELECT text FROM message WHERE person = ? AND from_me = 0 AND reaction IN (${with.joinToString(",") { "?" }}) ORDER BY id DESC LIMIT $most", arrayOf("$person") + with,
+    ).use { c -> buildList { while (c.moveToNext()) add(c.getString(0)) } }
 
     private fun Cursor.person(): Person {
         val j = runCatching { JSONObject(getString(7)) }.getOrDefault(JSONObject())
@@ -80,7 +113,7 @@ class Store(private val context: Context) : SQLiteOpenHelper(context, FILE, null
             Colors.readable(j.optInt("color", Colors.basic[0])), Bubble.entries.firstOrNull { it.name == j.optString("bubble") } ?: Bubble.ROUND,
             Lettering.entries.firstOrNull { it.name == j.optString("lettering") } ?: Lettering.PLAIN, name("face"), Background.load(j.optString("background")),
             Timing.load(j.optString("timing")), Timing.load(j.optString("saverTiming")), Quiet.load(j.optString("quiet")), j.optBoolean("knowsTime"), j.optString("model"),
-            getInt(4) == 1, getLong(5), getLong(6),
+            getInt(4) == 1, getLong(5), getLong(6), getLong(8), j.optBoolean("learns", true),
         )
     }
 
@@ -141,7 +174,7 @@ class Store(private val context: Context) : SQLiteOpenHelper(context, FILE, null
     fun clearNetLog() { writableDatabase.delete("net", null, null) }
 
     companion object {
-        const val FILE = "chats.db"; const val VERSION = 2
-        private const val PERSON = "id, name, about, opening, pinned, answered, seen, more"
+        const val FILE = "chats.db"; const val VERSION = 3
+        private const val PERSON = "id, name, about, opening, pinned, answered, seen, more, learned"
     }
 }

@@ -21,6 +21,7 @@ class BrainService : Service() {
     override fun onStartCommand(i: Intent?, flags: Int, id: Int): Int {
         val (title, text) = when (app.brain.state) {
             is BrainState.Loading -> "Getting ready" to "Loading the AI into memory"
+            is BrainState.Learning -> "Remembering your chat" to "Everything stays on your phone"
             is BrainState.Writing -> "Writing a reply" to "Everything happens on your phone"
             else -> "Ready to chat" to "The AI unloads by itself soon"
         }
@@ -35,12 +36,23 @@ class BrainService : Service() {
 /** Wakes the app when a reply is due and the app isn't open. Android picks the exact moment, so it can be a little late. */
 class ReplyJob : android.app.job.JobService() {
     override fun onStartJob(p: android.app.job.JobParameters): Boolean {
-        app.main.post { app.brain.poke { jobFinished(p, false) } }
+        app.main.post {
+            if (p.jobId == LEARN) app.brain.learnWaiting { jobFinished(p, false) } else app.brain.poke { jobFinished(p, false) }
+        }
         return true
     }
-    override fun onStopJob(p: android.app.job.JobParameters) = true
+    override fun onStopJob(p: android.app.job.JobParameters): Boolean { if (p.jobId == LEARN) app.brain.stopLearning(); return true }
 
     companion object {
+        private const val LEARN = 8
+
+        /** Learns from chats while the phone charges and nobody uses it. */
+        fun learnLater(app: App, wanted: Boolean) {
+            val s = app.getSystemService(android.app.job.JobScheduler::class.java)
+            if (!wanted) s.cancel(LEARN)
+            else if (s.getPendingJob(LEARN) == null) s.schedule(android.app.job.JobInfo.Builder(LEARN, android.content.ComponentName(app, ReplyJob::class.java)).setRequiresCharging(true).setRequiresDeviceIdle(true).setPersisted(true).build())
+        }
+
         fun plan(app: App, at: Long?) {
             val s = app.getSystemService(android.app.job.JobScheduler::class.java)
             if (at == null) { s.cancel(7); return }

@@ -45,6 +45,15 @@ tap class android.widget.EditText; sleep 1; adb shell input text "hey%sare%syou%
 tap content-desc Send; wait_for '"online"' 90; sleep 1; back; shot 2-chat
 loaded=$(ram)
 
+# Things you ask for are remembered right away, and can be taken back.
+tap class android.widget.EditText; sleep 1; adb shell input text "remember%sthat%si%swork%ssaturdays"; tap content-desc Send; wait_for "will remember: said to remember" 20; sleep 1; back; shot 2-remember
+tap content-desc "Don.*remember this"; sleep 1; if ui | grep -q "will remember"; then fail "Undo didn't work"; fi
+wait_for '"online"' 90
+tap class android.widget.EditText; sleep 1; adb shell input text "call%sme%sSam"; tap content-desc Send; wait_for "wants to be called Sam" 20; wait_for '"online"' 90; back
+tap content-desc "Open character"; wait_for "How they act" 15; find text "What they remember"; tap text "What they remember"; wait_for "Wants to be called Sam" 15; wait_for "been read yet" 5; shot 2-notebook
+tap text "Learn from the chat now"; wait_for "Everything is already read" 120; tap content-desc "Pin: .*Sam"; wait_for Pinned 10; shot 2-notebook-pinned
+back; back; wait_for "Text message" 15
+
 # A new character, made from the questions.
 back; tap content-desc "New character"; sleep 1; tap text "Make a new character"; wait_for "their name" 15
 tap content-desc "What[^\"]*their name.?"; sleep 1; adb shell input text "Captain%sRye"

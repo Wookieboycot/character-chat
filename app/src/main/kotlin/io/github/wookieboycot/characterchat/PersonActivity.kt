@@ -30,6 +30,7 @@ class PersonActivity : Activity() {
         form.title("How they act")
         form.note { Plan.summary(p.name, app.brain.timing(p), app.brain.quiet(p), p.knowsTime) }
         form.link("When and how much they reply", { if (p.timing == null && p.saverTiming == null && p.quiet == null) "Same as everyone" else "Their own settings" }) { startActivity(TimingActivity.intent(this, p.id)) }
+        form.link("What they remember", { app.store.notes(p.id).size.let { if (it == 0) "Nothing yet" else if (it == 1) "1 note" else "$it notes" } }) { startActivity(NotebookActivity.intent(this, p.id)) }
         form.link("Colors, texts and background") { startActivity(LookActivity.intent(this, p.id)) }
         form.switch("Knows the time and day", "Can say good morning, or ask why you're up so late", { p.knowsTime }) { change { copy(knowsTime = it) } }
         form.switch("Can write longer texts", "", { p.long }) { change { copy(long = it) } }
@@ -47,7 +48,7 @@ class PersonActivity : Activity() {
         style = form.field("How they talk", p.style, 3, "For example: lots of slang, no capitals")
         story = form.field("Backstory", p.story, 3)
         opening = form.field("First text in a new chat", p.opening)
-        body.addView(button("Start the chat over", look) { ask("This deletes every text in this chat. It can't be undone.", "Delete chat") { keep(); app.brain.stop(); app.store.clearChat(p); app.changed(); finish() } }, lp(FILL, WRAP, top = dp(28)))
+        body.addView(button("Start the chat over", look) { ask("This deletes every text in this chat, but not what they remember. It can't be undone.", "Delete chat") { keep(); app.brain.stop(); app.store.clearChat(p); app.changed(); finish() } }, lp(FILL, WRAP, top = dp(28)))
     }
 
     override fun onStart() { super.onStart(); if (isFinishing) return; app.store.person(p.id)?.let { p = it }; face(); form.refresh() }

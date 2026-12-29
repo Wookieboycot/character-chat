@@ -16,6 +16,7 @@ sealed interface BrainState {
     data class Loading(val done: Float) : BrainState
     data object On : BrainState
     data object Writing : BrainState
+    data object Learning : BrainState
     data class Problem(val why: String) : BrainState
 }
 
@@ -39,6 +40,9 @@ class Brain(private val app: App) {
     private var mine = 0
     private val stopping get() = ticket != mine
     @Volatile private var jobs = 0 // rounds that are waiting or running
+    private var learnJobs = 0 // main thread only
+    @Volatile private var stopLearning = false
+    @Volatile private var learnAgainAt = 0L
     @Volatile var writingAs = 0L
         private set
     private val startedFrom = HashMap<Long, Long>() // the oldest text that the model saw last time, for each character
@@ -46,7 +50,7 @@ class Brain(private val app: App) {
     private val states = java.io.File(app.noBackupFilesDir, "ready").apply { mkdirs() }
 
     val model get() = Models.byId(app.prefs.model)?.takeIf { app.downloads.ready(it) }
-    val busy get() = state is BrainState.Loading || state is BrainState.Writing
+    val busy get() = state is BrainState.Loading || state is BrainState.Writing || state is BrainState.Learning
 
     private fun set(s: BrainState) { state = s; app.changed(); app.main.post { service(s) } }
 
@@ -104,6 +108,8 @@ class Brain(private val app: App) {
 
     private fun round(people: List<Long>, force: Boolean, done: (() -> Unit)?) {
         val now = ticket
+        // Somebody is waiting for an answer, so the notebook can wait.
+        stopLearning()
         jobs++
         worker.execute {
             mine = now
@@ -137,7 +143,7 @@ class Brain(private val app: App) {
         val s = state
         if (writingAs == p.id) return if (s is BrainState.Loading) Status("waking up… ${(s.done * 100).toInt()}%") else Status("typing…")
         val waiting = app.store.waiting(p)
-        if (waiting.isEmpty()) return if (modelFor(p) == null) Status("needs a model") else Status(if (s is BrainState.On || s is BrainState.Writing) "online" else "resting until you text")
+        if (waiting.isEmpty()) return if (modelFor(p) == null) Status("needs a model") else Status(if (s is BrainState.On || s is BrainState.Writing || s is BrainState.Learning) "online" else "resting until you text")
         if (s is BrainState.Problem || failed[p.id] == waiting.last().id) return Status("can't reply right now")
         if (modelFor(p) == null) return Status("needs a model")
         val at = due(p, waiting) ?: return Status("will reply when you're here")
@@ -218,14 +224,18 @@ class Brain(private val app: App) {
         val t = timing(p)
         val texts = stored.filter { it !in open } + open // new ones can sit between the texts of the reply they interrupted
         val byId = stored.associateBy { it.id }
-        val system = Prompt.system(p.persona, t.most)
+        val notes = app.store.notes(person)
+        val core = Notebook.core(notes)
+        val system = Prompt.system(p.persona, t.most, core)
+        val found = Notebook.find(open.joinToString("\n") { it.text }, stored.filter { it !in open }.takeLast(4).joinToString("\n") { it.text }, notes - core.toSet(), 5)
+        val reminder = Notebook.reminder(p.name, found, app.store.reactedTo(person, Notebook.LIKED, 2), app.store.reactedTo(person, Notebook.DISLIKED, 2), System.currentTimeMillis(), ZoneId.systemDefault())
         val from = texts.indexOfFirst { it.id >= (startedFrom[person] ?: 0) }.coerceAtLeast(0)
         // Notes depend on the text before, so they are worked out for the whole chat first.
         val lines = texts.map { Line(it.fromMe, it.text, it.time, byId[it.answers]?.text) }
         val most = if (p.long) LONG_TOKENS else REPLY_TOKENS
         fun turns(start: Int) = Prompt.turns(lines.drop(start), open.size.coerceAtMost(lines.size - start), p.knowsTime, t.gap, t.gaps, ZoneId.systemDefault())
         val start = Prompt.startThatFits(lines.map { Turn(it.fromMe, it.text) }, from, m.context - most - 16) { part ->
-            NativeEngine.count(handle, Prompt.build(m.format, system, turns(lines.size - part.size)).all.toByteArray())
+            NativeEngine.count(handle, Prompt.build(m.format, system, turns(lines.size - part.size), reminder).all.toByteArray())
         }
         startedFrom[person] = texts[start].id
         val reply = ReplySplitter(p.name, if (t.most == 1) 1 else if (p.long) 8 else 4) { text ->
@@ -233,7 +243,7 @@ class Brain(private val app: App) {
             if (!app.visible) notify(p, text, id)
             app.changed()
         }
-        val problem = generate(m, Prompt.build(m.format, system, turns(start)), most, p.creative, DoubleArray(6)) { !stopping && reply.add(it) }
+        val problem = generate(m, Prompt.build(m.format, system, turns(start), reminder), most, p.creative, DoubleArray(6)) { !stopping && reply.add(it) }
         if (stopping) return false
         reply.finish()
         if (problem.isNotEmpty() || reply.sent == 0) {
@@ -245,15 +255,78 @@ class Brain(private val app: App) {
         return app.store.waiting(q).isNotEmpty() && timing(q).how == When.NOW
     }
 
-    private fun generate(m: Model, prompt: Parts, most: Int, creative: Int, stats: DoubleArray, keep: Boolean = true, onPiece: (ByteArray) -> Boolean): String {
+    private fun generate(m: Model, prompt: Parts, most: Int, creative: Int, stats: DoubleArray, keep: Boolean = true, temp: Float? = null, onPiece: (ByteArray) -> Boolean): String {
         // The part about the character is kept on the phone once the model has read it.
         val file = java.io.File(states, java.security.MessageDigest.getInstance("SHA-256").digest((m.id + m.sha256 + m.context + prompt.system).toByteArray()).joinToString("") { "%02x".format(it) }.take(40))
         if (keep && file.exists()) file.setLastModified(System.currentTimeMillis())
         val e = NativeEngine.generate(handle, prompt.system.toByteArray(), prompt.chat.toByteArray(), prompt.tail.toByteArray(), (if (keep) file.path else "").toByteArray(),
-            m.temp * floatArrayOf(0.75f, 1f, 1.15f)[creative], m.topK, m.topP, m.minP, m.repeat, most,
+            temp ?: (m.temp * floatArrayOf(0.75f, 1f, 1.15f)[creative]), m.topK, m.topP, m.minP, m.repeat, most,
             object : NativeEngine.Pieces { override fun onPiece(piece: ByteArray) = onPiece(piece) }, stats)
         states.listFiles()?.sortedByDescending { it.lastModified() }?.drop(12)?.forEach { it.delete() }
         return e
+    }
+
+    // ---- the notebook ----
+
+    private fun charging() = app.getSystemService(BatteryManager::class.java).isCharging
+
+    /** Characters with enough new texts to learn from. While the app is open it waits longer, because it makes the next reply slower. */
+    private fun toLearn(): List<Person> {
+        if (System.currentTimeMillis() < learnAgainAt) return emptyList()
+        val least = if (app.visible) 40 else 6
+        return app.store.people().filter { p -> p.learns && modelFor(p) != null && app.store.unlearned(p).let { t -> t.size >= least && t.count { it.fromMe } >= 2 } }
+    }
+
+    /** Learns from everything that is new, then calls [done]. A reply that is due goes first. */
+    fun learn(people: List<Long>, done: (() -> Unit)? = null) {
+        if (learnJobs > 0) { done?.invoke(); return }
+        learnJobs++; stopLearning = false
+        val now = ticket
+        worker.execute {
+            mine = now
+            try {
+                val all = people.mapNotNull { app.store.person(it) }.mapNotNull { p -> modelFor(p)?.let { p to it } }.sortedBy { (_, m) -> if (m == loaded) 0 else 1 }
+                for ((p, m) in all) {
+                    if (stopping || stopLearning) break
+                    if (!load(m, false)) { learnAgainAt = System.currentTimeMillis() + 30 * 60_000L; break }
+                    set(BrainState.Learning)
+                    var rounds = 0
+                    while (!stopping && !stopLearning && rounds++ < 5 && learnFrom(p.id, m)) Unit
+                }
+            } catch (e: Exception) { learnAgainAt = System.currentTimeMillis() + 30 * 60_000L } finally {
+                set(if (handle != 0L) BrainState.On else BrainState.Off)
+                app.main.post { learnJobs--; app.changed(); done?.invoke(); settle() }
+            }
+        }
+    }
+
+    /** Stops writing notes. The texts it was reading get read again next time. */
+    fun stopLearning() = synchronized(this) { if (learnJobs > 0) { stopLearning = true; if (running != 0L) NativeEngine.cancel(running) } }
+
+    /** For the job that runs while the phone charges. */
+    fun learnWaiting(done: () -> Unit) { val new = toLearn(); if (new.isEmpty() || jobs > 0) done() else learn(new.map { it.id }, done) }
+
+    /** Reads one part of the chat and writes notes about it. Returns true when there is more to read. */
+    private fun learnFrom(id: Long, m: Model): Boolean {
+        val p = app.store.person(id) ?: return false
+        val new = app.store.unlearned(p)
+        if (new.count { it.fromMe } == 0) return false
+        val notes = app.store.notes(id)
+        val system = Notebook.instructions(p.name)
+        fun parts(chat: List<Message>): Parts {
+            val said = chat.joinToString("\n") { it.text }
+            return Prompt.build(m.format, system, listOf(Turn(true, Notebook.question(p.name, Notebook.find(said, "", notes, 10), chat.map { it to null }))))
+        }
+        var part = new.take(60)
+        while (part.size > 2 && NativeEngine.count(handle, parts(part).all.toByteArray()) > m.context - NOTE_TOKENS - 16) part = part.take(part.size * 2 / 3)
+        val out = java.io.ByteArrayOutputStream()
+        val problem = generate(m, parts(part), NOTE_TOKENS, 1, DoubleArray(6), false, 0.2f) { !stopping && !stopLearning && out.write(it).let { true } }
+        if (stopping || stopLearning) return false // nothing is marked as read, so it starts here again next time
+        if (problem.isNotEmpty()) { learnAgainAt = System.currentTimeMillis() + 30 * 60_000L; return false }
+        if (app.store.person(id) == null) return false
+        for ((kind, text) in Notebook.read(out.toString("UTF-8"), part.joinToString("\n") { it.text })) app.store.remember(id, kind, text, true)
+        app.store.learned(id, part.last().id)
+        return part.size < new.size
     }
 
     /** One text from a character that isn't saved yet, so its voice can be heard first. */
@@ -280,7 +353,12 @@ class Brain(private val app: App) {
 
     // ---- letting go of the memory ----
 
-    private val unloadLater = Runnable { unload() }
+    /** The model is still in memory, so this is the cheapest moment to learn from the chat. Settling again unloads it afterwards. */
+    private val unloadLater = Runnable {
+        val new = toLearn()
+        if (new.isNotEmpty() && (!saving() || charging())) learn(new.map { it.id }) { leftAlone = true } else unload()
+    }
+    private var leftAlone = false // the time after leaving has already passed
     private val watch = object : Runnable {
         override fun run() {
             if (state != BrainState.On) return
@@ -292,13 +370,22 @@ class Brain(private val app: App) {
     fun settle() {
         app.main.removeCallbacks(unloadLater); app.main.removeCallbacks(watch)
         if (jobs == 0) poke()
-        if (state != BrainState.On || jobs > 0) return
+        if (jobs > 0 || learnJobs > 0) return
+        val saving = saving()
+        // In power saver, learning waits for the charger. Without a loaded model it does too, so it never loads one just for this.
+        val new = if (state is BrainState.Problem) emptyList() else toLearn()
+        ReplyJob.learnLater(app, new.isNotEmpty())
+        if (state != BrainState.On) return
+        val learnNow = new.isNotEmpty() && (!saving || charging())
+        if (learnNow && app.visible) return learn(new.map { it.id })
         app.main.postDelayed(watch, 15_000)
-        val how = if (saving()) Unload.AFTER_REPLY else app.prefs.unload
+        fun unload() = if (learnNow) learn(new.map { it.id }) else this.unload()
+        val how = if (saving) Unload.AFTER_REPLY else app.prefs.unload
         when {
             how == Unload.AFTER_REPLY -> unload()
             app.visible -> Unit
             how == Unload.WHILE_OPEN -> unload()
+            leftAlone -> { leftAlone = false; unload() }
             else -> app.main.postDelayed(unloadLater, app.prefs.unloadMinutes * 60_000L)
         }
     }
@@ -362,5 +449,5 @@ class Brain(private val app: App) {
         app.getSystemService(NotificationManager::class.java).notify(REPLY_NOTE + p.id.toInt(), n)
     }
 
-    companion object { const val REPLY_TOKENS = 220; const val LONG_TOKENS = 500; const val REPLY_NOTE = 1000 }
+    companion object { const val REPLY_TOKENS = 220; const val LONG_TOKENS = 500; const val NOTE_TOKENS = 260; const val REPLY_NOTE = 1000 }
 }

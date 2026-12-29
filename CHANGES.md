@@ -6,6 +6,8 @@
 - Colors, bubble shapes, lettering and background pictures for each character
 - Choose when and how much they reply, with quiet hours and separate power saver settings
 - Replies can arrive while the app is closed
+- Each character keeps its own private notebook about you, which you can read, fix, pin or clear
+- Say "remember that…", "call me…" or how you want them to text, and use 👍 and 👎 to teach them
 - Two models to pick from, with only one loaded at a time, and RAM given back when you're done
 - Password-protected backups
 - Offline switch, and a list of every connection the app makes

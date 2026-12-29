@@ -101,8 +101,10 @@ class TimingActivity : Activity() {
             if (p == null) {
                 f.title("Power saver")
                 f.link("Also use it below", { if (app.prefs.saverBelow == 0) "Off. It starts with your phone's power saver" else "${app.prefs.saverBelow}% battery" }) { number("Battery level (0 turns it off)", app.prefs.saverBelow, 0..99) { app.prefs.saverBelow = it; done() } }
-                f.title("Late replies", "Android can hold back replies while the app is closed. Letting the app use the battery freely makes them more on time.")
-                f.link("Open battery settings") { runCatching { startActivity(Intent(android.provider.Settings.ACTION_IGNORE_BATTERY_OPTIMIZATION_SETTINGS)) } }
+                val color = android.os.Build.MANUFACTURER.lowercase() in listOf("oneplus", "oppo", "realme")
+                f.title("Late replies", if (color) "Your phone holds back apps that are closed. On the next page, tap Battery usage, then turn on Allow background activity and Allow auto launch."
+                    else "Android can hold back replies while the app is closed. On the next page, let the app use the battery without limits.")
+                f.link("Open this app's phone settings") { startActivity(Intent(android.provider.Settings.ACTION_APPLICATION_DETAILS_SETTINGS, android.net.Uri.parse("package:$packageName"))) }
             }
             f.link("Go back to the starting settings") { ask("This puts back the timing for both Normal and Power saver, and removes quiet hours.", "Reset") {
                 if (p == null) { app.prefs.timing = Timing(); app.prefs.saverTiming = Timing.saver; app.prefs.quiet = Quiet() } else app.store.save(p.copy(timing = Timing(), saverTiming = Timing.saver, quiet = Quiet()))
