@@ -43,6 +43,23 @@ class Prefs(context: Context) {
     /** The model that is in memory right now, to know which one it was after Android closed the app. */
     var inMemory: String? by text("inMemory")
 
+    var weatherFrom: WeatherFrom
+        get() = WeatherFrom.entries.firstOrNull { it.name == p.getString("weatherFrom", null) } ?: WeatherFrom.TYPED
+        set(v) = p.edit().putString("weatherFrom", v.name).apply()
+    var weather: String by words("weather")
+    var weatherTime: Long
+        get() = p.getLong("weatherTime", 0)
+        set(v) = p.edit().putLong("weatherTime", v).apply()
+    var weatherApp: String by words("weatherApp")
+    /** The city that was typed in, and where it is. */
+    var city: String by words("city")
+    var cityAt: String by words("cityAt")
+    var birthday: String by words("birthday")
+    var steps: String? by text("steps")
+    var forgetNotices: Int by minutes("forgetNotices", 360, 5..1440)
+    var forgetWeather: Int by minutes("forgetWeather", 180, 10..10080)
+    var queueMost: Int by minutes("queueMost", 10, 1..30)
+
     /** Below this battery level, the power saver settings apply too. 0 is off. */
     var saverBelow: Int
         get() = p.getInt("saverBelow", 0)
@@ -62,6 +79,14 @@ class Prefs(context: Context) {
     fun threads(model: Model) = p.getInt("threads-${model.id}", 0)
     fun setThreads(model: Model, n: Int) = p.edit().putInt("threads-${model.id}", n).apply()
 
+    private fun words(key: String) = object : kotlin.properties.ReadWriteProperty<Prefs, String> {
+        override fun getValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>) = p.getString(key, null) ?: ""
+        override fun setValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>, value: String) = p.edit().putString(key, value).apply()
+    }
+    private fun minutes(key: String, default: Int, range: IntRange) = object : kotlin.properties.ReadWriteProperty<Prefs, Int> {
+        override fun getValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>) = p.getInt(key, default)
+        override fun setValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>, value: Int) = p.edit().putInt(key, value.coerceIn(range)).apply()
+    }
     private fun flag(key: String, default: Boolean) = object : kotlin.properties.ReadWriteProperty<Prefs, Boolean> {
         override fun getValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>) = p.getBoolean(key, default)
         override fun setValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>, value: Boolean) = p.edit().putBoolean(key, value).apply()

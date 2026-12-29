@@ -8,6 +8,8 @@ import java.net.URL
 object Sites {
     val MODELS = listOf("huggingface.co", "hf.co")
     val UPDATES = listOf("github.com", "githubusercontent.com")
+    /** Only used when the person picks the weather lookup for a city. */
+    val WEATHER = listOf("api.open-meteo.com", "geocoding-api.open-meteo.com")
     fun allowed(url: URL, sites: List<String>) = url.protocol == "https" && url.port in listOf(-1, 443) && url.userInfo == null &&
         sites.any { url.host.lowercase() == it || url.host.lowercase().endsWith(".$it") }
 }

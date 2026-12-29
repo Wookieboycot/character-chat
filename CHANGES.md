@@ -8,6 +8,8 @@
 - Replies can arrive while the app is closed
 - Each character keeps its own private notebook about you, which you can read, fix, pin or clear
 - Say "remember that…", "call me…" or how you want them to text, and use 👍 and 👎 to teach them
+- Let characters notice the weather, special days, battery, music, calendar, steps or notifications from apps you pick
+- Characters can text first, up to a daily limit you choose
 - Two models to pick from, with only one loaded at a time, and RAM given back when you're done
 - Password-protected backups
 - Offline switch, and a list of every connection the app makes

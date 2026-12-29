@@ -19,8 +19,11 @@ data class Timing(
     val most: Int = DECIDES,
     val combine: Int = 4, // seconds after the last text
     val gap: Int = 180, val gaps: Gaps = Gaps.ALL, // minutes
+    val first: Int = 0, val firstFrom: Int = 9 * 60, val firstTo: Int = 21 * 60, val rest: Int = 180, // texting first: how often a day, between which times, and minutes after the last text
 ) {
-    fun save() = "how=$how;from=$delayFrom;to=$delayTo;every=$every;clock=${clock.joinToString(",")};most=$most;combine=$combine;gap=$gap;gaps=$gaps"
+    fun save() = "how=$how;from=$delayFrom;to=$delayTo;every=$every;clock=${clock.joinToString(",")};most=$most;combine=$combine;gap=$gap;gaps=$gaps;first=$first;firstFrom=$firstFrom;firstTo=$firstTo;rest=$rest"
+    /** Everything but texting first, which a preset leaves alone. */
+    fun withFirst(t: Timing) = copy(first = t.first, firstFrom = t.firstFrom, firstTo = t.firstTo, rest = t.rest)
 
     companion object {
         const val DECIDES = 0
@@ -43,6 +46,7 @@ data class Timing(
                 When.entries.firstOrNull { it.name == m["how"] } ?: d.how, from, n("to", d.delayTo, 0..10080).coerceAtLeast(from), n("every", d.every, 5..10080),
                 m["clock"].orEmpty().split(',').mapNotNull { it.toIntOrNull()?.takeIf { t -> t in 0..1439 } }.distinct().sorted(),
                 n("most", d.most, 0..4), n("combine", d.combine, 0..86400), n("gap", d.gap, 1..100000), Gaps.entries.firstOrNull { it.name == m["gaps"] } ?: d.gaps,
+                n("first", 0, 0..12), n("firstFrom", d.firstFrom, 0..1439), n("firstTo", d.firstTo, 0..1439), n("rest", d.rest, 0..10080),
             )
         }
     }
@@ -99,6 +103,35 @@ object Plan {
         return if (open) due else quiet.until(maxOf(due, now), zone) ?: due
     }
 
+    /**
+     * When a character that wasn't texted may text first, or null for not at all. It gets [Timing.first] moments a day, each at a
+     * random time in its own part of the day. [today] counts the ones it already used, and [lastFirst] is the time of the newest.
+     * [urgent] is when something came in that it should text about right away.
+     * After two texts without an answer it waits for the friend.
+     */
+    fun first(t: Timing, quiet: Quiet, now: Long, today: Int, lastFirst: Long, lastText: Long, unanswered: Int, urgent: Long?, open: Boolean, seed: Long, zone: ZoneId): Long? {
+        if (t.first == 0 || unanswered >= 2 || (t.how == When.OPEN && !open)) return null
+        val here = Instant.ofEpochMilli(now).atZone(zone).toLocalDate()
+        fun loud(at: Long) = quiet.until(at, zone)
+        if (urgent != null && today < t.first) loud(maxOf(urgent + 60_000L, lastText + 2 * 60_000L, now))?.let { return it } ?: return maxOf(urgent + 60_000L, lastText + 2 * 60_000L)
+        for (back in 0L..2L) {
+            val day = here.plusDays(back)
+            if (back == 0L && today >= t.first) continue
+            val start = at(day, t.firstFrom, zone)
+            val end = if (t.firstTo > t.firstFrom) at(day, t.firstTo, zone) else at(day.plusDays(1), t.firstTo, zone)
+            val random = java.util.Random(seed * 31 + day.toEpochDay())
+            for (i in 0 until t.first) {
+                val slot = start + ((i + 0.1 + random.nextDouble() * 0.8) / t.first * (end - start)).toLong()
+                // A moment that was missed long ago is over, unless the character waits for the app to open.
+                if (slot <= lastFirst || (t.how != When.OPEN && slot + 2 * 3600_000L < now)) continue
+                val at = maxOf(slot, lastText + t.rest * 60_000L)
+                val then = loud(maxOf(at, now)) ?: at
+                if (then <= end) return then
+            }
+        }
+        return null
+    }
+
     private fun next(after: Long, t: Timing, zone: ZoneId): Long {
         val day = Instant.ofEpochMilli(after).atZone(zone).toLocalDate()
         if (t.clock.isNotEmpty()) return (0L..1L).flatMap { d -> t.clock.map { at(day.plusDays(d), it, zone) } }.first { it > after }
@@ -125,6 +158,7 @@ object Plan {
     fun summary(name: String, t: Timing, quiet: Quiet, knowsTime: Boolean): String {
         val parts = mutableListOf(words(t))
         if (t.most == 1) parts += "sends one text at a time"
+        if (t.first > 0) parts += "may text you first " + when (t.first) { 1 -> "once a day"; 2 -> "twice a day"; else -> "${t.first} times a day" }
         if (knowsTime) parts += "knows the time"
         if (quiet.any) {
             val same = quiet.days.distinct()

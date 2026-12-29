@@ -52,7 +52,7 @@ class TimingActivity : Activity() {
         if (own) {
             f.choice(listOf("Normal", "Power saver"), { if (saver) 1 else 0 }) { saver = it == 1; build() }
             f.title("Quick setup")
-            f.choice(Timing.presets.map { it.first }, { Timing.presets.indexOfFirst { it.second == timing } }) { save(Timing.presets[it].second) }
+            f.choice(Timing.presets.map { it.first }, { Timing.presets.indexOfFirst { it.second == timing.withFirst(Timing()) } }) { save(Timing.presets[it].second.withFirst(timing)) }
 
             f.title("When they reply")
             f.choice(When.entries.map { it.label }, { timing.how.ordinal }) { save(timing.copy(how = When.entries[it])) }
@@ -72,6 +72,17 @@ class TimingActivity : Activity() {
             f.title("How many texts in a reply")
             val counts = listOf(1, Timing.FEW, Timing.DECIDES)
             f.choice(listOf("One", "A few", "They decide"), { counts.indexOf(timing.most) }) { save(timing.copy(most = counts[it])) }
+
+            f.title("Texting first", "How often they may start a conversation in one day. After two texts without an answer, they wait for you.")
+            val times = listOf(0, 1, 2, 4)
+            f.choice(listOf("Never", "Once", "Twice", "Up to 4 times") + if (timing.first in times) "Other" else "Up to ${timing.first} times", { times.indexOf(timing.first).let { if (it < 0) 4 else it } }) {
+                if (it < 4) save(timing.copy(first = times[it])) else number("Times a day (0 to 12)", timing.first, 0..12) { n -> save(timing.copy(first = n)) }
+            }
+            if (timing.first > 0) {
+                f.link("Between", { "${Plan.time(timing.firstFrom)} and ${Plan.time(timing.firstTo)}" }) { clock(timing.firstFrom, "Not before") { a -> clock(timing.firstTo, "Not after") { b -> if (a != b) save(timing.copy(firstFrom = a, firstTo = b)) } } }
+                f.link("After the last text, wait", { "At least ${Plan.span(timing.rest)}" }) { span("Wait at least", timing.rest, 0) { save(timing.copy(rest = it)) } }
+                if (timing.how == When.OPEN) f.note { "They only reply when you open the app, so they only text first then too." }
+            }
 
             f.title("Quiet hours", "They won't text you during these, unless you have the app open.")
             if (!quiet.any) f.link("Add quiet hours") { clock(22 * 60, "Quiet from") { a -> clock(7 * 60, "Quiet until") { b -> if (a != b) save(Quiet(List(7) { a to b })) } } }

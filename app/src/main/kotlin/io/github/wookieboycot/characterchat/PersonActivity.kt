@@ -31,6 +31,8 @@ class PersonActivity : Activity() {
         form.note { Plan.summary(p.name, app.brain.timing(p), app.brain.quiet(p), p.knowsTime) }
         form.link("When and how much they reply", { if (p.timing == null && p.saverTiming == null && p.quiet == null) "Same as everyone" else "Their own settings" }) { startActivity(TimingActivity.intent(this, p.id)) }
         form.link("What they remember", { app.store.notes(p.id).size.let { if (it == 0) "Nothing yet" else if (it == 1) "1 note" else "$it notes" } }) { startActivity(NotebookActivity.intent(this, p.id)) }
+        form.link("What they notice", { p.aware.run { listOfNotNull("weather".takeIf { weather }, "special days".takeIf { days }, "battery".takeIf { battery }, "calendar".takeIf { calendar }, "steps".takeIf { steps }, "music".takeIf { music }, apps.size.takeIf { it > 0 }?.let { if (it == 1) "1 app" else "$it apps" }) }
+            .let { if (it.isEmpty()) "Nothing" else it.joinToString(", ").replaceFirstChar { c -> c.uppercase() } } }) { startActivity(AwareActivity.intent(this, p.id)) }
         form.link("Colors, texts and background") { startActivity(LookActivity.intent(this, p.id)) }
         form.switch("Knows the time and day", "Can say good morning, or ask why you're up so late", { p.knowsTime }) { change { copy(knowsTime = it) } }
         form.switch("Can write longer texts", "", { p.long }) { change { copy(long = it) } }

@@ -2,8 +2,9 @@
 
 An Android app for texting with AI characters. The AI runs on your phone, so chats work with no internet, account or fees.
 
-- Chats never leave your phone. The app only connects to download a model and to look for updates.
-- An Offline switch blocks both, and Settings lists every connection that the app has made.
+- Chats never leave your phone. The app only connects to download a model, to look for updates and, if you turn it on, to look up the weather for a city you type.
+- An Offline switch blocks all of these, and Settings lists every connection that the app has made.
+- Characters can notice the weather, your calendar or notifications from apps you pick. All of it is off until you turn it on, and it stays on your phone.
 - Needs Android 14 and a phone from about 2021 or later, with 8 GB of RAM for the small model or 16 GB for the big one.
 
 ## Models

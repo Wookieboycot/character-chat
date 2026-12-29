@@ -54,6 +54,11 @@ tap content-desc "Open character"; wait_for "How they act" 15; find text "What t
 tap text "Learn from the chat now"; wait_for "Everything is already read" 120; tap content-desc "Pin: .*Sam"; wait_for Pinned 10; shot 2-notebook-pinned
 back; back; wait_for "Text message" 15
 
+# What a character may notice.
+tap content-desc "Open character"; wait_for "How they act" 15; find text "What they notice"; tap text "What they notice"; wait_for "Everything here is off" 15; shot 2-notices
+tap text "Weather"; wait_for "The weather now" 15; tap text "The weather now"; sleep 1; adb shell input text "40%sdegrees%sand%sraining"; tap text "(Save|SAVE)"; wait_for "40 degrees and raining" 10; shot 2-weather
+back; wait_for "Now: 40 degrees" 15; find text "Add an app"; tap text "Add an app"; wait_for "Pick an app" 20; shot 2-pick-app; back; back; back; wait_for "Text message" 15
+
 # A new character, made from the questions.
 back; tap content-desc "New character"; sleep 1; tap text "Make a new character"; wait_for "their name" 15
 tap content-desc "What[^\"]*their name.?"; sleep 1; adb shell input text "Captain%sRye"
@@ -81,6 +86,17 @@ adb shell pidof $app > /dev/null && echo "(Android kept the app in memory)"
 for _ in $(seq 1 50); do if adb shell dumpsys notification --noredact | grep -q "android.title=String (Mia)"; then found=1; break; fi; sleep 5; done
 [ "${found:-}" ] || { adb shell dumpsys jobscheduler $app | head -60; fail "The reply never came while the app was closed"; }
 adb shell cmd statusbar expand-notifications; sleep 2; shot 12-notification; adb shell cmd statusbar collapse
+# A notification from a chosen app makes a character text first. One with a sign-in code must not even be saved.
+adb shell am force-stop $app; settings "how=NOW;most=1;combine=1;first=1;firstFrom=1;firstTo=2;rest=0"
+db() { rm -f chats.db*; for f in chats.db chats.db-wal chats.db-journal; do adb exec-out run-as $app cat databases/$f > $f 2> /dev/null || true; [ -s $f ] && ! grep -q "No such file" $f || rm -f $f; done; }
+db; python3 checks/allow_app.py chats.db com.android.shell
+adb push chats.db /data/local/tmp/chats.db > /dev/null; adb shell chmod 644 /data/local/tmp/chats.db
+adb shell run-as $app sh -c "'rm -f databases/chats.db*; cp /data/local/tmp/chats.db databases/chats.db'"
+adb shell cmd notification allow_listener $app/$app.NoticeService
+open_app; wait_for Chats 20; adb shell input keyevent KEYCODE_HOME; sleep 2
+adb shell "cmd notification post -t Shop codes 'Your verification code is 482913'"; adb shell "cmd notification post -t Sam texts 'want to get tacos later'"
+for _ in $(seq 1 60); do db; if python3 checks/allow_app.py chats.db check; then texted=1; break; fi; sleep 5; done
+[ "${texted:-}" ] || { python3 checks/allow_app.py chats.db show; adb shell dumpsys jobscheduler $app | head -40; fail "The notification didn't start a text"; }
 adb logcat -d | grep -A15 "FATAL EXCEPTION" && fail "The app crashed" || true
 if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 37 ]; then
   adb shell am memory-limiter status | head -20

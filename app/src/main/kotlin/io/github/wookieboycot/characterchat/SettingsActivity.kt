@@ -25,6 +25,8 @@ class SettingsActivity : Activity() {
         form.title("Replies", "Every character does this, unless it has its own settings.")
         form.link("When and how much they reply", { Plan.words(app.prefs.timing).replaceFirstChar { it.uppercase() } + ". In power saver: " + Plan.words(app.prefs.saverTiming) }) { startActivity(TimingActivity.intent(this, 0)) }
 
+        form.link("Weather and phone info", { "For characters that may notice things around you" }) { startActivity(AwareActivity.intent(this, 0)) }
+
         form.title("AI model", "Both can stay on your phone. Only one is loaded at a time.")
         Models.all.forEach(::model)
 
@@ -37,7 +39,7 @@ class SettingsActivity : Activity() {
         form.switch("Lighter model while the app is closed", "Uses Qwen3.5 4B for replies in the background, when it's on your phone. Android gives a closed app about half the memory, so Stheno 8B can be slow there", { app.prefs.lightWhenClosed }) { app.prefs.lightWhenClosed = it }
         form.link("Test speed, RAM and heat") { startActivity(Intent(this, SpeedActivity::class.java)) }
 
-        form.title("Internet", "Chats never leave your phone. The app only connects for models and updates.")
+        form.title("Internet", "Chats never leave your phone. The app only connects for models, updates and, if you turn it on, the weather for a city.")
         form.switch("Offline", "Blocks every connection this app can make", { app.prefs.offline }) { app.prefs.offline = it; app.changed() }
         form.link("See every connection") { startActivity(Intent(this, LogActivity::class.java)) }
 

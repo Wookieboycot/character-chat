@@ -47,6 +47,7 @@ class Brain(private val app: App) {
         private set
     private val startedFrom = HashMap<Long, Long>() // the oldest text that the model saw last time, for each character
     private val failed = java.util.concurrent.ConcurrentHashMap<Long, Long>() // the text that a reply failed on; it isn't tried again by itself
+    private val firstFailed = java.util.concurrent.ConcurrentHashMap<Long, Long>() // when texting first didn't work
     private val states = java.io.File(app.noBackupFilesDir, "ready").apply { mkdirs() }
 
     val model get() = Models.byId(app.prefs.model)?.takeIf { app.downloads.ready(it) }
@@ -80,33 +81,52 @@ class Brain(private val app: App) {
     private fun due(p: Person, waiting: List<Message>): Long? =
         Plan.due(waiting.first().time, waiting.last().time, System.currentTimeMillis(), timing(p), quiet(p), app.visible, waiting.first().id, ZoneId.systemDefault())
 
+    /** When this character may text first. */
+    private fun first(p: Person, now: Long): Long? {
+        val t = timing(p)
+        if (t.first == 0) return null
+        val zone = ZoneId.systemDefault()
+        val day = java.time.LocalDate.now(zone).atStartOfDay(zone).toInstant().toEpochMilli()
+        val all = app.store.firsts(p.id, day - Around.DAY)
+        val last = app.store.messages(p.id, 1).lastOrNull()?.time ?: 0
+        val urgent = Around.fresh(app.store.notices(p.id), now, app.prefs.forgetNotices).filter { it.now && it.told == 0L }.minOfOrNull { it.time }
+        val at = Plan.first(t, quiet(p), now, all.count { it >= day }, all.firstOrNull() ?: 0, last, app.store.unanswered(p.id), urgent, app.visible, p.id, zone) ?: return null
+        return maxOf(at, (firstFailed[p.id] ?: 0) + 3600_000L)
+    }
+
     private val look = Runnable { poke() }
 
     /** Starts every reply whose time has come and plans the next one. Runs on the main thread. */
     fun poke(done: (() -> Unit)? = null) {
         app.main.removeCallbacks(look)
         val now = System.currentTimeMillis()
-        val ready = ArrayList<Long>()
+        val ready = ArrayList<Long>(); val firsts = HashSet<Long>()
         var next: Long? = null
         if (!app.visible && app.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
             // The phone is hot, and nobody is waiting at the screen. Look again in a while.
             ReplyJob.plan(app, now + 10 * 60_000); done?.invoke(); return
         }
         for (p in app.store.people()) {
+            if (modelFor(p) == null) continue
             val waiting = app.store.waiting(p)
-            if (waiting.isEmpty() || failed[p.id] == waiting.last().id || modelFor(p) == null) continue
+            if (waiting.isEmpty()) {
+                val at = first(p, now) ?: continue
+                if (at <= now) { ready += p.id; firsts += p.id } else next = minOf(next ?: at, at)
+                continue
+            }
+            if (failed[p.id] == waiting.last().id) continue
             val at = due(p, waiting) ?: continue
             if (at <= now) ready += p.id else next = minOf(next ?: at, at)
         }
         if (next != null) app.main.postDelayed(look, next - now)
         ReplyJob.plan(app, next)
-        if (ready.isEmpty()) done?.invoke() else if (jobs == 0) round(ready, false, done) else done?.invoke()
+        if (ready.isEmpty()) done?.invoke() else if (jobs == 0) round(ready, false, firsts, done) else done?.invoke()
     }
 
     /** Replies now, whatever the plan says. [force] skips the check for free memory. */
-    fun reply(person: Long, force: Boolean = false) { failed.remove(person); round(listOf(person), force, null) }
+    fun reply(person: Long, force: Boolean = false) { failed.remove(person); round(listOf(person), force, emptySet(), null) }
 
-    private fun round(people: List<Long>, force: Boolean, done: (() -> Unit)?) {
+    private fun round(people: List<Long>, force: Boolean, firsts: Set<Long>, done: (() -> Unit)?) {
         val now = ticket
         // Somebody is waiting for an answer, so the notebook can wait.
         stopLearning()
@@ -114,18 +134,22 @@ class Brain(private val app: App) {
         worker.execute {
             mine = now
             try {
+                if (!stopping && people.any { app.store.person(it)?.aware?.weather == true }) app.weather.refresh()
                 val light = !app.visible && app.prefs.lightWhenClosed && app.downloads.ready(Models.qwen)
                 // One load does all the waiting replies, and the model that is loaded already goes first.
                 val all = people.mapNotNull { app.store.person(it) }.mapNotNull { p -> (if (light) Models.qwen else modelFor(p))?.let { p to it } }.sortedBy { (_, m) -> if (m == loaded) 0 else 1 }
                 for ((m, group) in all.groupBy({ it.second }, { it.first })) for (p in group) {
                     if (stopping) break
                     writingAs = p.id
-                    if (load(m, force)) while (!stopping && write(p.id, m)) Unit
+                    var first = p.id in firsts
+                    if (load(m, force)) while (!stopping && write(p.id, m, first)) first = false
+                    // Nobody waits for a text like this, so it isn't shown when it doesn't work.
+                    if (first && state is BrainState.Problem && app.store.person(p.id)?.let { app.store.waiting(it).isEmpty() } == true) { firstFailed[p.id] = System.currentTimeMillis(); set(if (handle != 0L) BrainState.On else BrainState.Off) }
                     if (state is BrainState.Problem) app.store.person(p.id)?.let { q -> app.store.waiting(q).lastOrNull()?.let { failed[p.id] = it.id } }
                 }
                 if (state is BrainState.Problem) free() else set(if (handle != 0L) BrainState.On else BrainState.Off)
             } catch (e: Exception) {
-                free(); people.forEach { id -> app.store.person(id)?.let { q -> app.store.waiting(q).lastOrNull()?.let { failed[id] = it.id } } }
+                free(); firsts.forEach { firstFailed[it] = System.currentTimeMillis() }; people.forEach { id -> app.store.person(id)?.let { q -> app.store.waiting(q).lastOrNull()?.let { failed[id] = it.id } } }
                 set(BrainState.Problem("Something went wrong while writing. Tap to try again"))
             } finally {
                 writingAs = 0
@@ -213,12 +237,14 @@ class Brain(private val app: App) {
         app.prefs.inMemory = null
     }
 
-    /** Answers what is waiting. Returns true when more texts came in meanwhile that should be answered right away too. */
-    private fun write(person: Long, m: Model): Boolean {
+    /** Answers what is waiting, or with [first] starts by itself when nothing is. Returns true when more texts came in meanwhile that should be answered right away too. */
+    private fun write(person: Long, m: Model, first: Boolean): Boolean {
         val p = app.store.person(person) ?: return false
         val stored = app.store.messages(person, 400)
         val open = stored.filter { it.fromMe && it.id > p.answered }
-        val last = open.lastOrNull() ?: return false
+        val last = open.lastOrNull()
+        if (last == null && !first) return false
+        val byItself = last == null
         writingAs = person
         set(BrainState.Writing)
         val t = timing(p)
@@ -227,8 +253,15 @@ class Brain(private val app: App) {
         val notes = app.store.notes(person)
         val core = Notebook.core(notes)
         val system = Prompt.system(p.persona, t.most, core)
-        val found = Notebook.find(open.joinToString("\n") { it.text }, stored.filter { it !in open }.takeLast(4).joinToString("\n") { it.text }, notes - core.toSet(), 5)
-        val reminder = Notebook.reminder(p.name, found, app.store.reactedTo(person, Notebook.LIKED, 2), app.store.reactedTo(person, Notebook.DISLIKED, 2), System.currentTimeMillis(), ZoneId.systemDefault())
+        val now = System.currentTimeMillis()
+        val facts = Phone.facts(app, p)
+        val notices = Around.fresh(app.store.notices(person), now, app.prefs.forgetNotices)
+        val around = Around.words(p.name, facts, notices, now)
+        val said = if (byItself) (facts + notices.filter { it.told == 0L }.map { "${it.title} ${it.text}" }).joinToString("\n") else open.joinToString("\n") { it.text }
+        val found = Notebook.find(said, stored.filter { it !in open }.takeLast(4).joinToString("\n") { it.text }, notes - core.toSet(), 5)
+        val reminder = listOf(around, Notebook.reminder(p.name, found, app.store.reactedTo(person, Notebook.LIKED, 2), app.store.reactedTo(person, Notebook.DISLIKED, 2), now, ZoneId.systemDefault()),
+            if (byItself) Around.starter(p.name, java.time.ZonedDateTime.now().format(java.time.format.DateTimeFormatter.ofPattern("EEEE h:mm a", java.util.Locale.US)), now - (stored.lastOrNull()?.time ?: now), notices.any { it.now && it.told == 0L }) else "",
+        ).filter { it.isNotEmpty() }.joinToString("\n\n")
         val from = texts.indexOfFirst { it.id >= (startedFrom[person] ?: 0) }.coerceAtLeast(0)
         // Notes depend on the text before, so they are worked out for the whole chat first.
         val lines = texts.map { Line(it.fromMe, it.text, it.time, byId[it.answers]?.text) }
@@ -238,8 +271,10 @@ class Brain(private val app: App) {
             NativeEngine.count(handle, Prompt.build(m.format, system, turns(lines.size - part.size), reminder).all.toByteArray())
         }
         startedFrom[person] = texts[start].id
+        var started = false
         val reply = ReplySplitter(p.name, if (t.most == 1) 1 else if (p.long) 8 else 4) { text ->
             val id = app.store.add(person, false, text)
+            if (byItself && !started) { started = true; app.store.markFirst(id) }
             if (!app.visible) notify(p, text, id)
             app.changed()
         }
@@ -250,7 +285,10 @@ class Brain(private val app: App) {
             set(BrainState.Problem(if (problem.isNotEmpty()) "$problem. Tap to try again" else "${p.name} didn't know what to say. Tap to try again"))
             return false
         }
-        app.store.answered(person, last.id)
+        if (last != null) app.store.answered(person, last.id)
+        // Newer versions of these may have come in meanwhile, and those are still new.
+        val told = notices.filter { it.told == 0L }.associateBy { it.id }
+        if (told.isNotEmpty()) app.store.setNotices(person, app.store.notices(person).map { n -> if (told[n.id]?.time == n.time) n.copy(told = now) else n })
         val q = app.store.person(person) ?: return false
         return app.store.waiting(q).isNotEmpty() && timing(q).how == When.NOW
     }

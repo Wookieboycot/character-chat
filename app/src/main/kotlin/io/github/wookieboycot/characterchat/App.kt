@@ -16,6 +16,7 @@ class App : Application() {
     lateinit var brain: Brain; private set
     lateinit var updater: Updater; private set
     lateinit var pictures: Pictures; private set
+    lateinit var weather: Weather; private set
     val main = Handler(Looper.getMainLooper())
     private val listeners = LinkedHashSet<() -> Unit>()
     private var started = 0
@@ -24,7 +25,7 @@ class App : Application() {
     override fun onCreate() {
         super.onCreate()
         prefs = Prefs(this); store = Store(this); net = Net(store, prefs)
-        pictures = Pictures(this); downloads = Downloads(this); brain = Brain(this).apply { checkLastEnd() }; updater = Updater(this)
+        pictures = Pictures(this); downloads = Downloads(this); weather = Weather(this); brain = Brain(this).apply { checkLastEnd() }; updater = Updater(this)
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel(WORK, "Working in the background", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(REPLIES, "Replies", NotificationManager.IMPORTANCE_HIGH),

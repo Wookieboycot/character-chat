@@ -19,6 +19,8 @@ object Backups {
         val copy = File(app.cacheDir, "backup.db").apply { delete() }
         try {
             app.store.writableDatabase.execSQL("VACUUM INTO ?", arrayOf(copy.path))
+            // Notifications are other people's words and only live for a day, so they don't belong in a backup.
+            SQLiteDatabase.openDatabase(copy.path, null, SQLiteDatabase.OPEN_READWRITE).use { it.execSQL("DELETE FROM notice"); it.execSQL("VACUUM") }
             val zip = ByteArrayOutputStream()
             ZipOutputStream(zip).use { z ->
                 fun put(name: String, data: ByteArray) { z.putNextEntry(ZipEntry(name)); z.write(data); z.closeEntry() }
