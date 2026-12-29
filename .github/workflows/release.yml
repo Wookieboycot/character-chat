@@ -1,0 +1,45 @@
+name: Release
+# A tag such as v0.1.0 starts this. It waits for the owner's approval, then signs the app and saves it as a hidden draft.
+on:
+  push: { tags: ["v*"] }
+permissions: { contents: read }
+env: { TZ: UTC }
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    environment: release
+    permissions: { contents: write }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { submodules: true, persist-credentials: false }
+      - run: |
+          test "$GITHUB_REF_NAME" = "v$(cat version.txt)"
+          python3 checks/check_source.py
+          checks/engine_test.sh
+      - uses: actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880 # v6.3.0
+        with: { distribution: temurin, java-version: "21" }
+      - uses: gradle/actions/setup-gradle@e8fca55a592a1b6a1217db26eec54c8faaf5aceb # v6.5.0
+        with: { gradle-version: "9.9.4", cache-disabled: true }
+      - run: gradle --no-daemon testReleaseUnitTest lintRelease
+      - name: Build and sign
+        env:
+          SIGNING_KEY: ${{ secrets.SIGNING_KEY }}
+          SIGNING_PASSWORD: ${{ secrets.SIGNING_PASSWORD }}
+        run: |
+          test -n "$SIGNING_KEY" && test -n "$SIGNING_PASSWORD"
+          export SIGNING_KEY_FILE="$RUNNER_TEMP/key.p12"
+          trap 'rm -f "$SIGNING_KEY_FILE"' EXIT
+          printf %s "$SIGNING_KEY" | tr -d '\r\n ' | base64 -d > "$SIGNING_KEY_FILE"
+          export SIGNING_ALIAS="$(keytool -list -storetype PKCS12 -keystore "$SIGNING_KEY_FILE" -storepass:env SIGNING_PASSWORD | sed -n 's/, .*PrivateKeyEntry.*//p' | head -1)"
+          gradle --no-daemon assembleRelease
+          mkdir out && cp app/build/outputs/apk/release/app-release.apk out/character-chat.apk
+          tools=$(ls -d "$ANDROID_HOME"/build-tools/*/ | sort -V | tail -1)
+          "$tools/apksigner" verify --print-certs out/character-chat.apk | tee certs.txt
+          grep -q "CN=Wookieboycot" certs.txt
+      - run: python3 checks/update_file.py out/character-chat.apk out/update.json
+      - name: Save as a hidden draft
+        env: { GH_TOKEN: "${{ github.token }}" }
+        run: |
+          gh release create "$GITHUB_REF_NAME" out/* --repo "$GITHUB_REPOSITORY" --draft --verify-tag --title "${GITHUB_REF_NAME#v}" \
+            --notes "$(jq -r '.notes[] | "- " + .' out/update.json)"

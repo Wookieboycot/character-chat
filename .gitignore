@@ -1,0 +1,24 @@
+# Never upload chats, characters, models, keys, backups or notes.
+*.gguf
+*.part
+*.db
+*.db-*
+*.pfx
+*.p12
+*.jks
+*.keystore
+*.b64
+*.backup
+*.log
+.env*
+/private/
+CLAUDE.md
+.claude/
+local.properties
+.gradle/
+.kotlin/
+.idea/
+.cxx/
+build/
+*.apk
+__pycache__/

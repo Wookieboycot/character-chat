@@ -1,0 +1,51 @@
+package io.github.wookieboycot.characterchat
+
+import android.app.Activity
+import android.app.Application
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.os.Bundle
+import android.os.Handler
+import android.os.Looper
+
+class App : Application() {
+    lateinit var prefs: Prefs; private set
+    lateinit var store: Store; private set
+    lateinit var net: Net; private set
+    lateinit var downloads: Downloads; private set
+    lateinit var brain: Brain; private set
+    lateinit var updater: Updater; private set
+    val main = Handler(Looper.getMainLooper())
+    private val listeners = LinkedHashSet<() -> Unit>()
+    private var started = 0
+    val visible get() = started > 0
+
+    override fun onCreate() {
+        super.onCreate()
+        prefs = Prefs(this); store = Store(this); net = Net(store, prefs)
+        downloads = Downloads(this); brain = Brain(this); updater = Updater(this)
+        getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
+            NotificationChannel(WORK, "Working in the background", NotificationManager.IMPORTANCE_LOW),
+            NotificationChannel(REPLIES, "Replies", NotificationManager.IMPORTANCE_HIGH),
+        ))
+        registerActivityLifecycleCallbacks(object : ActivityLifecycleCallbacks {
+            override fun onActivityStarted(a: Activity) { if (started++ == 0) brain.settle() }
+            override fun onActivityStopped(a: Activity) { if (--started == 0) brain.settle() }
+            override fun onActivityCreated(a: Activity, b: Bundle?) {}
+            override fun onActivityResumed(a: Activity) {}
+            override fun onActivityPaused(a: Activity) {}
+            override fun onActivitySaveInstanceState(a: Activity, b: Bundle) {}
+            override fun onActivityDestroyed(a: Activity) {}
+        })
+    }
+
+    private val tell = Runnable { listeners.toList().forEach { it() } }
+    /** Can be called from any thread. Several calls in a row reach the screen as one. */
+    fun changed() { main.removeCallbacks(tell); main.post(tell) }
+    fun listen(f: () -> Unit) { listeners.add(f) }
+    fun ignore(f: () -> Unit) { listeners.remove(f) }
+
+    companion object { const val WORK = "work"; const val REPLIES = "replies" }
+}
+
+val android.content.Context.app get() = applicationContext as App

@@ -1,0 +1,41 @@
+#pragma once
+#include <atomic>
+#include <functional>
+#include <string>
+#include <vector>
+#include "llama.h"
+
+struct GenParams {
+    float temp = 0.8f, top_p = 1.0f, min_p = 0.0f, repeat = 1.0f;
+    int top_k = 40, max_tokens = 220;
+    uint32_t seed = LLAMA_DEFAULT_SEED;
+};
+
+struct GenStats {
+    int prompt_tokens = 0, reused_tokens = 0, new_tokens = 0;
+    double prompt_ms = 0, gen_ms = 0;
+    bool stopped = false; // cancelled part-way
+};
+
+// One loaded model. Every call except cancel() must come from the same thread.
+class Engine {
+public:
+    ~Engine();
+    // Empty string when it worked, otherwise what went wrong.
+    std::string load(const std::string & path, int n_ctx, int threads, const std::function<bool(float)> & progress);
+    int count(const std::string & text) const;
+    int context_size() const;
+    void set_threads(int threads);
+    void cancel() { cancelled = true; }
+    void forget(); // drops the processed text, for tests
+    // on_piece gets raw bytes, which can end in the middle of a character. Returning false ends the reply.
+    std::string generate(const std::string & prompt, const GenParams & p,
+                         const std::function<bool(const std::string &)> & on_piece, GenStats & stats);
+private:
+    std::vector<llama_token> tokenize(const std::string & text) const;
+    llama_model * model = nullptr;
+    llama_context * ctx = nullptr;
+    const llama_vocab * vocab = nullptr;
+    std::vector<llama_token> past; // what the model has already processed
+    std::atomic<bool> cancelled{false};
+};
