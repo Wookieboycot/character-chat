@@ -50,7 +50,7 @@ back; back; wait_for "Captain Rye" 15
 tap class android.widget.EditText; sleep 1; adb shell input text "ahoy"; tap content-desc Send; wait_for "will reply around" 20; back; shot 8-waiting
 back; wait_for "Chats" 15; shot 9-inbox
 tap content-desc Settings; wait_for "AI model" 15; shot 10-settings; back
-adb shell cmd uimode night yes; sleep 4; wait_for Chats 20; tap content-desc "Mia[^\"]*"; wait_for "Mia" 15; shot 11-dark
+adb shell cmd uimode night yes; sleep 4; wait_for Chats 20; tap text Mia; wait_for "Mia" 15; shot 11-dark
 
 adb shell input keyevent KEYCODE_HOME; sleep 6
 after=$(ram); echo "RAM: $loaded KB loaded, $after KB after leaving"
@@ -58,11 +58,19 @@ after=$(ram); echo "RAM: $loaded KB loaded, $after KB after leaving"
 
 # A reply that is due while the app is closed and its process is gone.
 adb shell am force-stop $app; settings "how=DELAY;from=1;to=1;most=1;combine=1"
-open_app; wait_for Chats 20; tap content-desc "Mia[^\"]*"; wait_for "Mia" 15; tap class android.widget.EditText; sleep 1; adb shell input text "text%sme%slater"; tap content-desc Send; wait_for "will reply around" 20
+open_app; wait_for Chats 20; tap text Mia; wait_for "Mia" 15; tap class android.widget.EditText; sleep 1; adb shell input text "text%sme%slater"; tap content-desc Send; wait_for "will reply around" 20
 adb shell input keyevent KEYCODE_HOME; sleep 3; adb shell am kill $app; sleep 1
 adb shell pidof $app > /dev/null && echo "(Android kept the app in memory)"
 for _ in $(seq 1 50); do if adb shell dumpsys notification --noredact | grep -q "android.title=String (Mia)"; then found=1; break; fi; sleep 5; done
 [ "${found:-}" ] || { adb shell dumpsys jobscheduler $app | head -60; fail "The reply never came while the app was closed"; }
 adb shell cmd statusbar expand-notifications; sleep 2; shot 12-notification; adb shell cmd statusbar collapse
 adb logcat -d | grep -A15 "FATAL EXCEPTION" && fail "The app crashed" || true
+if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 37 ]; then
+  adb shell am memory-limiter status | head -20
+  # Android closes the app for its memory use, and the app has to notice that the next time.
+  adb shell am force-stop $app; settings "how=NOW;most=1;combine=1"; adb shell run-as $app sed -i "'s/WHILE_OPEN/AFTER_LEAVING/'" shared_prefs/settings.xml
+  open_app; wait_for Chats 20; tap text Mia; wait_for "Mia" 15; tap class android.widget.EditText; sleep 1; adb shell input text "one%smore"; tap content-desc Send; wait_for '"online"' 90
+  adb shell am memory-limiter manual "$(adb shell pidof $app | tr -d '\r')" 20 || true; sleep 8
+  adb shell pidof $app > /dev/null && echo "(this phone doesn't enforce the limit)" || { open_app; wait_for "used a lot of memory" 20; shot 13-memory-note; }
+fi
 echo "Phone test passed"

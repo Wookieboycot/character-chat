@@ -61,6 +61,7 @@ class SpeedActivity : Activity() {
 
     private fun report(r: SpeedResult) = buildString {
         append("${r.model}\n")
+        append("Own copy       ${if (r.ownCopy) "yes" else "no, read from its file"}\n")
         append("Load time      %.1f s\n".format(r.loadSeconds))
         append("RAM before     %.2f GB\n".format(r.ramBefore))
         append("RAM loaded     %.2f GB\n".format(r.ramLoaded))

@@ -24,8 +24,10 @@ struct GenStats {
 class Engine {
 public:
     ~Engine();
+    // own_copy rearranges the model into the app's own memory: faster, but all of it counts as used by the app.
+    // Without it, the phone reads the model from the file and can take the memory back at any time.
     // Empty string when it worked, otherwise what went wrong.
-    std::string load(const std::string & path, int n_ctx, int threads, const std::function<bool(float)> & progress);
+    std::string load(const std::string & path, int n_ctx, int threads, bool own_copy, const std::function<bool(float)> & progress);
     int count(const std::string & text) const;
     int context_size() const;
     void set_threads(int threads);

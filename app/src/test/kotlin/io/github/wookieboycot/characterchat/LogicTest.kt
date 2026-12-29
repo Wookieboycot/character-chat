@@ -192,4 +192,11 @@ class LogicTest {
         assertThrows(IllegalArgumentException::class.java) { Locker.open(locked, "correct horse".toCharArray()) }
         assertThrows(IllegalArgumentException::class.java) { Locker.open(ByteArray(100), "x".toCharArray()) }
     }
+
+    @Test fun memoryLimits() {
+        // A phone sold with 16 GB reports a bit less.
+        assertFalse(Limits.ownCopyFits(Models.stheno.gigabytes, 15400, 37)); assertTrue(Limits.ownCopyFits(Models.qwen.gigabytes, 15400, 37))
+        assertTrue(Limits.ownCopyFits(Models.stheno.gigabytes, 15400, 36)) // no limits before Android 17
+        assertTrue(Limits.ownCopyFits(Models.stheno.gigabytes, 23000, 37)); assertFalse(Limits.ownCopyFits(Models.qwen.gigabytes, 7500, 37))
+    }
 }

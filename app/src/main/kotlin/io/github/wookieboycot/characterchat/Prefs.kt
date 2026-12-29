@@ -30,6 +30,19 @@ class Prefs(context: Context) {
     var quiet: Quiet
         get() = Quiet.load(p.getString("quiet", null)) ?: Quiet()
         set(v) = p.edit().putString("quiet", v.save()).apply()
+    /** Use the smaller model for replies that are written while the app is closed. */
+    var lightWhenClosed: Boolean by flag("lightWhenClosed", false)
+    /** When the last unusual end of the app was that has been looked at. */
+    var lastEnd: Long
+        get() = p.getLong("lastEnd", 0)
+        set(v) = p.edit().putLong("lastEnd", v).apply()
+    /** Models that Android closed the app for. They don't get their own copy in memory any more. */
+    var tooBig: Set<String>
+        get() = p.getStringSet("tooBig", emptySet())!!.toSet()
+        set(v) = p.edit().putStringSet("tooBig", v).apply()
+    /** The model that is in memory right now, to know which one it was after Android closed the app. */
+    var inMemory: String? by text("inMemory")
+
     /** Below this battery level, the power saver settings apply too. 0 is off. */
     var saverBelow: Int
         get() = p.getInt("saverBelow", 0)

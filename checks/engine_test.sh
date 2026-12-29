@@ -14,5 +14,5 @@ for kind in 'llama-bpe <|eot_id|>' 'qwen35 <|im_end|>' 'qwen35 <|im_end|> qwen35
   read -r vocabulary marker shape <<< "$kind"
   python3 checks/make_tiny_model.py "$llama/models/ggml-vocab-$vocabulary.gguf" "$work/tiny.gguf" ${shape:+"$work/$shape"}
   mkdir -p "$work/states"
-  "$work/engine_test" "$work/tiny.gguf" "$marker" "$work/states"
+  for copy in 1 0; do "$work/engine_test" "$work/tiny.gguf" "$marker" "$work/states" $copy; done
 done

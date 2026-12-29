@@ -18,9 +18,9 @@ JNI(void, forget)(JNIEnv *, jobject, jlong h) { of(h)->forget(); }
 JNI(void, setThreads)(JNIEnv *, jobject, jlong h, jint n) { of(h)->set_threads(n); }
 JNI(jint, count)(JNIEnv * env, jobject, jlong h, jbyteArray text) { return of(h)->count(bytes(env, text)); }
 
-JNI(jstring, load)(JNIEnv * env, jobject, jlong h, jbyteArray path, jint ctx, jint threads, jobject listener) {
+JNI(jstring, load)(JNIEnv * env, jobject, jlong h, jbyteArray path, jint ctx, jint threads, jboolean ownCopy, jobject listener) {
     jmethodID on = env->GetMethodID(env->GetObjectClass(listener), "onProgress", "(F)Z");
-    std::string e = of(h)->load(bytes(env, path), ctx, threads, [&](float v) {
+    std::string e = of(h)->load(bytes(env, path), ctx, threads, ownCopy, [&](float v) {
         jboolean go = env->CallBooleanMethod(listener, on, v);
         return !env->ExceptionCheck() && go;
     });

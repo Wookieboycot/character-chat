@@ -57,13 +57,14 @@ class InboxActivity : Activity() {
         val u = app.updater.state
         val active = app.downloads.active
         val text = when {
+            app.brain.closedFor != null -> app.brain.closedFor
             active != null -> (app.downloads.state(active) as? DownloadState.Running)?.let { "Downloading ${active.name}: ${it.done * 100 / it.total.coerceAtLeast(1)}%" } ?: "Checking ${active.name}…"
             app.brain.model == null -> "Your characters need an AI model before they can reply. Tap to pick one"
             u is UpdateState.Found -> "Version ${u.update.name} is ready. Tap to see what's new"
             else -> null
         }
         banner.visibility = if (text == null) View.GONE else View.VISIBLE; banner.text = text
-        banner.setOnClickListener { startActivity(Intent(this, SettingsActivity::class.java)) }
+        banner.setOnClickListener { app.brain.closedFor = null; startActivity(Intent(this, SettingsActivity::class.java)) }
         val chats = app.store.inbox()
         val status = chats.map { app.brain.status(it.person).text }
         if (shown == chats to status) return

@@ -24,7 +24,7 @@ data class Status(val text: String, val canHurry: Boolean = false)
 
 data class SpeedRow(val threads: Int, val readPerSecond: Double, val writePerSecond: Double)
 data class SpeedResult(val model: String, val loadSeconds: Double, val ramBefore: Double, val ramLoaded: Double, val ramAfter: Double,
-                       val rows: List<SpeedRow>, val heatBefore: Float, val heatAfter: Float, val battery: Int, val thermal: Int)
+                       val rows: List<SpeedRow>, val heatBefore: Float, val heatAfter: Float, val battery: Int, val thermal: Int, val ownCopy: Boolean)
 
 /** Loads a model when there is something to write, writes the replies, and lets go of the memory afterwards. */
 class Brain(private val app: App) {
@@ -84,6 +84,10 @@ class Brain(private val app: App) {
         val now = System.currentTimeMillis()
         val ready = ArrayList<Long>()
         var next: Long? = null
+        if (!app.visible && app.getSystemService(PowerManager::class.java).currentThermalStatus >= PowerManager.THERMAL_STATUS_SEVERE) {
+            // The phone is hot, and nobody is waiting at the screen. Look again in a while.
+            ReplyJob.plan(app, now + 10 * 60_000); done?.invoke(); return
+        }
         for (p in app.store.people()) {
             val waiting = app.store.waiting(p)
             if (waiting.isEmpty() || failed[p.id] == waiting.last().id || modelFor(p) == null) continue
@@ -104,8 +108,9 @@ class Brain(private val app: App) {
         worker.execute {
             mine = now
             try {
+                val light = !app.visible && app.prefs.lightWhenClosed && app.downloads.ready(Models.qwen)
                 // One load does all the waiting replies, and the model that is loaded already goes first.
-                val all = people.mapNotNull { app.store.person(it) }.mapNotNull { p -> modelFor(p)?.let { p to it } }.sortedBy { (_, m) -> if (m == loaded) 0 else 1 }
+                val all = people.mapNotNull { app.store.person(it) }.mapNotNull { p -> (if (light) Models.qwen else modelFor(p))?.let { p to it } }.sortedBy { (_, m) -> if (m == loaded) 0 else 1 }
                 for ((m, group) in all.groupBy({ it.second }, { it.first })) for (p in group) {
                     if (stopping) break
                     writingAs = p.id
@@ -145,6 +150,26 @@ class Brain(private val app: App) {
     /** Stops the reply that is being written. The texts that are already sent stay. */
     fun stop() = synchronized(this) { ticket++; if (running != 0L) NativeEngine.cancel(running) }
 
+    /** A copy in the app's own memory is faster, when Android's limit leaves room for it. */
+    fun ownCopy(m: Model) = m.id !in app.prefs.tooBig && Limits.ownCopyFits(m.gigabytes, memory().totalMem / 1048576, android.os.Build.VERSION.SDK_INT)
+
+    /** Set when Android closed the app last time because of its memory use, until it has been read. */
+    @Volatile var closedFor: String? = null
+
+    /** Android leaves a note when it closes an app for using too much memory. Then the model goes without its own copy from now on. */
+    fun checkLastEnd() {
+        val was = Models.byId(app.prefs.inMemory)
+        app.prefs.inMemory = null
+        val end = runCatching { app.getSystemService(ActivityManager::class.java).getHistoricalProcessExitReasons(null, 0, 1).firstOrNull() }.getOrNull() ?: return
+        if (end.timestamp <= app.prefs.lastEnd) return
+        app.prefs.lastEnd = end.timestamp
+        val limit = end.reason == 17 || end.description?.contains("MemoryLimiter") == true
+        if (was == null || !(limit || end.reason == android.app.ApplicationExitInfo.REASON_LOW_MEMORY)) return
+        app.prefs.tooBig = app.prefs.tooBig + was.id
+        closedFor = "Android closed the app last time because ${was.name} used a lot of memory. It uses less now." +
+            if (was == Models.stheno) " If it happens again, turn on the lighter model for replies while the app is closed." else ""
+    }
+
     private fun load(m: Model, force: Boolean): Boolean {
         if (loaded == m && handle != 0L) return true
         free()
@@ -158,7 +183,7 @@ class Brain(private val app: App) {
         set(BrainState.Loading(0f))
         val h = NativeEngine.create()
         var shown = 0f
-        val problem = NativeEngine.load(h, m.file(app.downloads.folder).path.toByteArray(), m.context, threads(m), object : NativeEngine.Progress {
+        val problem = NativeEngine.load(h, m.file(app.downloads.folder).path.toByteArray(), m.context, threads(m), ownCopy(m), object : NativeEngine.Progress {
             override fun onProgress(done: Float): Boolean {
                 if (done - shown > 0.05f) { shown = done; set(BrainState.Loading(done)) }
                 return !stopping
@@ -170,6 +195,7 @@ class Brain(private val app: App) {
             return false
         }
         handle = h; running = h; loaded = m
+        app.prefs.inMemory = m.id
         return true
     }
 
@@ -178,6 +204,7 @@ class Brain(private val app: App) {
         synchronized(this) { running = 0L }
         NativeEngine.destroy(handle)
         handle = 0L; loaded = null
+        app.prefs.inMemory = null
     }
 
     /** Answers what is waiting. Returns true when more texts came in meanwhile that should be answered right away too. */
@@ -319,7 +346,7 @@ class Brain(private val app: App) {
             Thread.sleep(1000)
             val battery = app.getSystemService(BatteryManager::class.java).getIntProperty(BatteryManager.BATTERY_PROPERTY_CAPACITY)
             val thermal = app.getSystemService(PowerManager::class.java).currentThermalStatus
-            onDone(SpeedResult(m.name, loadTime, before, ramLoaded, ram(), rows, heat, heatAfter, battery, thermal), null)
+            onDone(SpeedResult(m.name, loadTime, before, ramLoaded, ram(), rows, heat, heatAfter, battery, thermal, ownCopy(m)), null)
     }
 
     private fun memory() = ActivityManager.MemoryInfo().also { app.getSystemService(ActivityManager::class.java).getMemoryInfo(it) }

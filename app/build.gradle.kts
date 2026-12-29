@@ -11,7 +11,7 @@ android {
     defaultConfig {
         applicationId = "io.github.wookieboycot.characterchat"
         minSdk = 34
-        targetSdk = 36
+        targetSdk = 37
         versionCode = major * 10000 + minor * 100 + patch
         versionName = version
         externalNativeBuild { cmake { arguments += listOf("-DCMAKE_BUILD_TYPE=Release"); targets += "characterchat" } }

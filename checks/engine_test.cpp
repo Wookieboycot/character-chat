@@ -5,10 +5,10 @@
 #define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
 
 int main(int, char ** v) {
-    { Engine bad; CHECK(!bad.load("/nowhere.gguf", 512, 2, [](float) { return true; }).empty()); }
-    { Engine e; CHECK(!e.load(v[1], 512, 2, [](float) { return false; }).empty()); }
+    { Engine bad; CHECK(!bad.load("/nowhere.gguf", 512, 2, true, [](float) { return true; }).empty()); }
+    { Engine e; CHECK(!e.load(v[1], 512, 2, true, [](float) { return false; }).empty()); }
     Engine e;
-    CHECK(e.load(v[1], 1024, 2, [](float) { return true; }).empty());
+    CHECK(e.load(v[1], 1024, 2, atoi(v[4]) != 0, [](float) { return true; }).empty());
     CHECK(e.count(v[2]) == 1); // the turn marker is one special token, not plain text
     std::string chat;
     for (int i = 0; i < 60; i++) chat += "This is line " + std::to_string(i) + " of a chat. ";

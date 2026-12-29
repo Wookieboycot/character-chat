@@ -34,6 +34,7 @@ class SettingsActivity : Activity() {
             Unload.AFTER_LEAVING -> "${Plan.span(app.prefs.unloadMinutes).replaceFirstChar { it.uppercase() }} after you leave the app"
             Unload.WHILE_OPEN -> "When you leave the app"
         } }) { chooseUnload() }
+        form.switch("Lighter model while the app is closed", "Uses Qwen3.5 4B for replies in the background, when it's on your phone. Android gives a closed app about half the memory, so Stheno 8B can be slow there", { app.prefs.lightWhenClosed }) { app.prefs.lightWhenClosed = it }
         form.link("Test speed, RAM and heat") { startActivity(Intent(this, SpeedActivity::class.java)) }
 
         form.title("Internet", "Chats never leave your phone. The app only connects for models and updates.")

@@ -19,7 +19,7 @@ Engine::~Engine() {
     if (model) llama_model_free(model);
 }
 
-std::string Engine::load(const std::string & path, int n_ctx, int threads, const std::function<bool(float)> & progress) {
+std::string Engine::load(const std::string & path, int n_ctx, int threads, bool own_copy, const std::function<bool(float)> & progress) {
     static std::once_flag once;
     std::call_once(once, [] {
         // Chat text must never end up in the phone's system log.
@@ -29,6 +29,7 @@ std::string Engine::load(const std::string & path, int n_ctx, int threads, const
     auto mp = llama_model_default_params();
     mp.n_gpu_layers = 0;
     mp.load_mode = LLAMA_LOAD_MODE_MMAP;
+    mp.use_extra_bufts = own_copy;
     mp.progress_callback = [](float v, void * data) { return (*static_cast<const std::function<bool(float)> *>(data))(v); };
     mp.progress_callback_user_data = const_cast<std::function<bool(float)> *>(&progress);
     model = llama_model_load_from_file(path.c_str(), mp);
