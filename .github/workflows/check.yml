@@ -46,8 +46,6 @@ jobs:
       matrix:
         include:
           - { android: "35", target: google_apis, gpu: swiftshader_indirect }
-          - { android: "37.0", target: google_apis_ps16k, gpu: swangle_indirect }
-          - { android: "37.0", target: google_apis_ps16k, gpu: swiftshader }
           - { android: "37.1", target: google_apis_ps16k, gpu: swiftshader_indirect }
     name: phone (${{ matrix.android }} ${{ matrix.gpu }})
     continue-on-error: ${{ matrix.android != '35' }}

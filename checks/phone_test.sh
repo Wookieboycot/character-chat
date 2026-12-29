@@ -8,6 +8,7 @@ trap pictures EXIT
 shot() { adb exec-out screencap -p > "screens/$1.png"; }
 ui() { adb shell uiautomator dump /data/local/tmp/ui.xml > /dev/null 2>&1 || true; adb shell cat /data/local/tmp/ui.xml; }
 fail() { shot failed; ui > screens/failed.xml || true; adb logcat -d -t 2000 > screens/log.txt
+  echo "system starts: $(adb shell getprop sys.system_server.start_count)"; adb logcat -b crash -d | cut -c1-240 | head -70
   echo "FAILED: $1"; ui | grep -oE '(text|content-desc)="[^"]+"' | head -60; grep -E "AndroidRuntime: [^>DUCL]|E AndroidRuntime|Process: io" screens/log.txt | tail -40; exit 1; }
 wait_for() { for _ in $(seq 1 "$2"); do if ui | grep -q "$1"; then return; fi; sleep 1; done; fail "$1 never showed up"; }
 where() { ui | grep -oE "$1=\"$2\"[^>]*bounds=\"\[[0-9,]*\]\[[0-9,]*\]\"" | head -1 | grep -o '\[.*\]' | tr -c '0-9' ' ' || true; }
@@ -23,6 +24,7 @@ ram() { adb shell dumpsys meminfo $app | grep -m1 "TOTAL PSS" | awk '{print $3}'
 # The home screen of a freshly started test phone often freezes for a moment. Its message would cover the app.
 adb shell settings put global hide_error_dialogs 1; sleep 20
 for _ in $(seq 1 60); do if adb shell ls /sdcard/Download > /dev/null 2>&1 && adb shell pm path android > /dev/null 2>&1; then break; fi; sleep 3; done; sleep 10; adb shell am broadcast -a android.intent.action.CLOSE_SYSTEM_DIALOGS > /dev/null 2>&1 || true
+echo "system starts before the app: $(adb shell getprop sys.system_server.start_count)"; adb logcat -b crash -d | cut -c1-240 | head -40
 adb install -r app/build/outputs/apk/debug/app-debug.apk
 adb shell pm grant $app android.permission.POST_NOTIFICATIONS
 open_app() { adb shell am start -W -n $app/.InboxActivity > /dev/null; }
