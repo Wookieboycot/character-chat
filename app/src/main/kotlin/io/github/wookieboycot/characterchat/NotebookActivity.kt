@@ -73,14 +73,14 @@ class NotebookActivity : Activity() {
     private fun card(n: Note): View = row(this).apply {
         background = press(round(look.theirs, 16), look); setPadding(dp(16), dp(12), dp(6), dp(12))
         addView(column(context).apply {
-            addView(label(nice(n.text), 16, look.text))
+            addView(label(nice(short(n.text)), 16, look.text))
             addView(label((if (n.fresh) "New · " else "") + Notebook.ago(n.time, System.currentTimeMillis(), java.time.ZoneId.systemDefault()).replaceFirstChar { it.uppercase() }, 12.5f, if (n.fresh) look.accent else look.soft))
         }, lp(0, WRAP, 1f))
         addView(label(if (n.pinned) "Unpin" else "Pin", 14, look.accent, true).apply {
             gravity = Gravity.CENTER; minWidth = dp(56); minHeight = dp(48); contentDescription = "${if (n.pinned) "Unpin" else "Pin"}: ${n.text}"
             setOnClickListener { app.store.change(n.copy(pinned = !n.pinned)); app.changed() }
         })
-        contentDescription = nice(n.text)
+        contentDescription = nice(short(n.text))
         setOnClickListener { edit(n) }
     }
 
@@ -103,6 +103,8 @@ class NotebookActivity : Activity() {
 
     companion object {
         fun intent(c: Context, person: Long): Intent = Intent(c, NotebookActivity::class.java).putExtra("person", person)
+        /** The model gets the longer wording. On screen the start only repeats itself. */
+        fun short(t: String) = t.removePrefix("said to remember: ")
         fun nice(t: String) = t.replaceFirstChar { it.uppercase() }
     }
 }

@@ -170,7 +170,7 @@ class ChatActivity : Activity() {
         learned.visibility = if (fresh.isEmpty()) View.GONE else View.VISIBLE
         if (fresh.isEmpty()) return
         val one = fresh.singleOrNull()
-        val text = if (one != null) "${person.name} will remember: ${one.text}" else "${person.name} remembered ${fresh.size} new things"
+        val text = if (one != null) "${person.name} will remember: ${NotebookActivity.short(one.text)}" else "${person.name} remembered ${fresh.size} new things"
         fun small(t: String, about: String, go: () -> Unit) = learned.addView(label(t, 14, look.accent, true).apply { gravity = Gravity.CENTER; minHeight = dp(48); minWidth = dp(48); setPadding(dp(8), 0, dp(8), 0); contentDescription = about; setOnClickListener { go() } })
         learned.addView(label(text, 14, look.text).apply { maxLines = 2; ellipsize = android.text.TextUtils.TruncateAt.END }, lp(0, WRAP, 1f))
         if (one != null) small("Undo", "Don't remember this") { app.store.forget(one.id); update() }

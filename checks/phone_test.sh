@@ -46,7 +46,7 @@ tap content-desc Send; wait_for '"online"' 90; sleep 1; back; shot 2-chat
 loaded=$(ram)
 
 # Things you ask for are remembered right away, and can be taken back.
-tap class android.widget.EditText; sleep 1; adb shell input text "remember%sthat%si%swork%ssaturdays"; tap content-desc Send; wait_for "will remember: said to remember" 20; sleep 1; back; shot 2-remember
+tap class android.widget.EditText; sleep 1; adb shell input text "remember%sthat%si%swork%ssaturdays"; tap content-desc Send; wait_for "will remember: i work" 20; sleep 1; back; shot 2-remember
 tap content-desc "Don.*remember this"; sleep 1; if ui | grep -q "will remember"; then fail "Undo didn't work"; fi
 wait_for '"online"' 90
 tap class android.widget.EditText; sleep 1; adb shell input text "call%sme%sSam"; tap content-desc Send; wait_for "wants to be called Sam" 20; wait_for '"online"' 90; back
