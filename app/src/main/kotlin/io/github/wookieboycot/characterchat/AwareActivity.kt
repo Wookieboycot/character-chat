@@ -112,7 +112,7 @@ class AwareActivity : Activity() {
                 f.note { app.weather.words()?.let { "Now: $it" } ?: "Nothing yet. It works only if that app puts the weather in a notification. Turn that on in the weather app." }
             }
             WeatherFrom.CITY -> {
-                f.link("City", { app.prefs.city.ifEmpty { "Tap to type a city" } }) { words("City", app.prefs.city, "For example: Springfield") { c -> app.weather.choose(c) { e -> if (!isDestroyed) { if (e != null) tell(e); refresh() } } } }
+                f.link("City", { app.prefs.city.ifEmpty { "Tap to type a city" } }) { words("City", app.prefs.city, "For example: Springfield") { c -> city(c) } }
                 f.note { app.weather.words()?.let { "Now: $it" } ?: "" }
                 f.note { "This is the only part that uses the internet. It sends the city you type and its place on the map to Open-Meteo, never your location. Offline in Settings turns it off. Weather data by Open-Meteo.com." }
             }
@@ -124,6 +124,13 @@ class AwareActivity : Activity() {
         f.link("Forget the weather after", { Plan.span(app.prefs.forgetWeather) }) { span("Forget after", app.prefs.forgetWeather, 10) { app.prefs.forgetWeather = it; refresh() } }
         f.link("Most that can wait for each character", { "${app.prefs.queueMost}. The least important go first when it's full" }) { number("How many (1 to 30)", app.prefs.queueMost, 1..30) { app.prefs.queueMost = it; refresh() } }
         f.link("Go back to the starting settings") { app.prefs.forgetNotices = 360; app.prefs.forgetWeather = 180; app.prefs.queueMost = 10; refresh() }
+    }
+
+    private fun city(name: String) = app.weather.find(name) { all, e ->
+        if (isDestroyed) return@find
+        if (e != null) return@find tell(e)
+        fun use(i: Int) = app.weather.use(all[i]) { p -> if (!isDestroyed) { if (p != null) tell(p); refresh() } }
+        if (all.size == 1) use(0) else AlertDialog.Builder(this).setTitle("Which one?").setItems(all.map { it.first }.toTypedArray()) { _, i -> use(i) }.show()
     }
 
     private fun words(title: String, now: String, hint: String, set: (String) -> Unit) {

@@ -25,17 +25,25 @@ class Weather(private val app: App) {
         runCatching { worker.submit { runCatching { look() } }.get(8, TimeUnit.SECONDS) }
     }
 
-    /** Finds [name] and its weather. Calls [done] on the main thread with what went wrong, or null. */
-    fun choose(name: String, done: (String?) -> Unit) = worker.execute {
-        val e = runCatching {
-            val j = get("https://geocoding-api.open-meteo.com/v1/search?count=1&language=en&format=json&name=" + URLEncoder.encode(name.trim(), "UTF-8"))
-            val c = j.optJSONArray("results")?.optJSONObject(0) ?: throw IllegalArgumentException("No city with that name was found")
-            app.prefs.city = listOf(c.getString("name"), c.optString("admin1"), c.optString("country_code")).filter { it.isNotEmpty() }.joinToString(", ").take(80)
-            app.prefs.cityAt = "%.2f,%.2f".format(Locale.US, c.getDouble("latitude"), c.getDouble("longitude"))
-            look()
-        }.exceptionOrNull()
-        app.main.post { app.changed(); done(when (e) { null -> null; is OfflineException, is IllegalArgumentException -> e.message + "."; else -> "The weather couldn't be looked up. Check your connection and try again." }) }
+    /** Finds the places called [name], as what to show and where it is. Calls [done] on the main thread with them, or with what went wrong. */
+    fun find(name: String, done: (List<Pair<String, String>>, String?) -> Unit) = worker.execute {
+        val r = runCatching {
+            // The search only knows names, so a state after a comma would find nothing.
+            val j = get("https://geocoding-api.open-meteo.com/v1/search?count=10&language=en&format=json&name=" + URLEncoder.encode(name.substringBefore(',').trim(), "UTF-8"))
+            val all = j.optJSONArray("results") ?: throw IllegalArgumentException("No city with that name was found")
+            (0 until all.length()).map { all.getJSONObject(it) }.map { c ->
+                listOf(c.getString("name"), c.optString("admin1"), c.optString("country")).filter { it.isNotEmpty() }.joinToString(", ").take(80) to "%.2f,%.2f".format(Locale.US, c.getDouble("latitude"), c.getDouble("longitude"))
+            }.distinctBy { it.first }
+        }
+        app.main.post { done(r.getOrDefault(emptyList()), r.exceptionOrNull()?.let(::why)) }
     }
+
+    /** Uses this place from now on, and gets its weather. */
+    fun use(place: Pair<String, String>, done: (String?) -> Unit) {
+        app.prefs.city = place.first; app.prefs.cityAt = place.second; app.prefs.weather = ""
+        worker.execute { val e = runCatching { look() }.exceptionOrNull(); app.main.post { app.changed(); done(e?.let(::why)) } }
+    }
+    private fun why(e: Throwable) = if (e is OfflineException || e is IllegalArgumentException) e.message + "." else "The weather couldn't be looked up. Check your connection and try again."
 
     private fun look() {
         val (lat, lon) = app.prefs.cityAt.split(',')
