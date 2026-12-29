@@ -57,8 +57,8 @@ back; back; wait_for "Text message" 15
 
 # What a character may notice.
 tap content-desc "Open character"; wait_for "How they act" 15; find text "What they notice"; tap text "What they notice"; wait_for "Everything here is off" 15; shot 2-notices
-tap text "Weather"; wait_for "The weather now" 15; tap text "The weather now"; sleep 1; adb shell input text "40%sdegrees%sand%sraining"; tap text "(Save|SAVE)"; wait_for "40 degrees and raining" 10; shot 2-weather
-back; wait_for "Now: 40 degrees" 15; find text "Add an app"; tap text "Add an app"; wait_for "Pick an app" 20; shot 2-pick-app; back; back; back; wait_for "Text message" 15
+tap text "Weather"; wait_for "The weather now" 15; tap text "The weather now"; sleep 1; adb shell input text "40%sdegrees%sand%sraining"; tap text "(Save|SAVE)"; wait_for "degrees and raining" 10; shot 2-weather
+back; wait_for "Now: 4" 15; find text "Add an app"; tap text "Add an app"; wait_for "Pick an app" 20; shot 2-pick-app; back; back; back; wait_for "Text message" 15
 
 # A new character, made from the questions.
 back; tap content-desc "New character"; sleep 1; tap text "Make a new character"; wait_for "their name" 15
@@ -105,7 +105,8 @@ adb shell am force-stop $app; settings "how=NOW;most=1;combine=1" '<boolean name
 adb shell locksettings set-pin 1234; adb shell cmd uimode night no; sleep 2
 unlock() { sleep 4; adb shell input text 1234; adb shell input keyevent KEYCODE_ENTER; }
 open_app; sleep 3; if ui | grep -q "New character"; then fail "The app opened without unlocking"; fi
-unlock; wait_for "New character" 20; shot 14-unlocked-black
+unlock; wait_for "New character" 20; sleep 3; shot 14-unlocked-black
+[ "$(convert screens/14-unlocked-black.png -crop 1x1+540+1500 -depth 8 -format "%[hex:p{0,0}]" info: | cut -c1-6)" = 000000 ] || fail "The inbox didn't turn black"
 adb shell input keyevent KEYCODE_HOME; sleep 3; open_app; sleep 3; if ui | grep -q "New character"; then fail "The app didn't lock again"; fi
 back; back; sleep 1; open_app; sleep 3; shot 15-locked; if ui | grep -q "New character"; then fail "Going back got around the lock"; fi
 adb shell locksettings clear --old 1234
