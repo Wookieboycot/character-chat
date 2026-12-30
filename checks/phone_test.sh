@@ -107,7 +107,7 @@ unlock() { sleep 4; adb shell input text 1234; adb shell input keyevent KEYCODE_
 open_app; sleep 3; if ui | grep -q "New character"; then fail "The app opened without unlocking"; fi
 unlock; wait_for "New character" 20; sleep 3; shot 14-unlocked-black
 [ "$(convert screens/14-unlocked-black.png -crop 1x1+540+1500 -depth 8 -format "%[hex:p{0,0}]" info: | cut -c1-6)" = 000000 ] || fail "The inbox didn't turn black"
-adb shell input keyevent KEYCODE_HOME; sleep 3; open_app; sleep 3; if ui | grep -q "New character"; then fail "The app didn't lock again"; fi
+adb shell input keyevent KEYCODE_HOME; sleep 2; open_app; sleep 3; if ui | grep -q "New character"; then fail "The app didn't lock again"; fi
 back; back; sleep 1; open_app; sleep 3; shot 15-locked; if ui | grep -q "New character"; then fail "Going back got around the lock"; fi
 adb shell locksettings clear --old 1234
 

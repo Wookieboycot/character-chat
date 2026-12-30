@@ -17,10 +17,10 @@ class Lock(private val app: App) {
     val on get() = app.prefs.lock && possible()
     val open get() = unlocked || !on
 
-    fun leaving() { left = SystemClock.elapsedRealtime() }
-    /** The extra moment is for when Android rebuilds a screen, which looks like leaving. */
-    fun coming() { if (unlocked && left > 0 && SystemClock.elapsedRealtime() - left > app.prefs.lockAfter * 60_000L + 1500) unlocked = false }
-    fun unlock() { unlocked = true; app.changed() }
+    /** Android also closes a screen to build it again, and [rebuilding] says so. That isn't leaving. */
+    fun leaving(rebuilding: Boolean) { left = if (rebuilding) 0 else SystemClock.elapsedRealtime() }
+    fun coming() { if (unlocked && left > 0 && SystemClock.elapsedRealtime() - left >= app.prefs.lockAfter * 60_000L) unlocked = false }
+    fun unlock() { unlocked = true; left = 0; app.changed() }
 }
 
 /** Covers everything until the person is recognized. */

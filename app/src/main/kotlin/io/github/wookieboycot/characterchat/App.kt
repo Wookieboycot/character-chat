@@ -45,7 +45,7 @@ class App : Application() {
                 a.setRecentsScreenshotEnabled(!prefs.lock)
                 if (!lock.open && a !is LockActivity) { a.window.decorView.alpha = 0f; a.startActivity(android.content.Intent(a, LockActivity::class.java)) }
             }
-            override fun onActivityStopped(a: Activity) { if (--started == 0) { lock.leaving(); voice.stop(); brain.settle() } }
+            override fun onActivityStopped(a: Activity) { if (--started == 0) { lock.leaving(a.isChangingConfigurations); voice.stop(); brain.settle() } }
             override fun onActivityCreated(a: Activity, b: Bundle?) { paint[a] = colors(a) }
             override fun onActivityResumed(a: Activity) { repaint(a); if (lock.open) a.window.decorView.alpha = 1f }
             override fun onActivityPaused(a: Activity) {}

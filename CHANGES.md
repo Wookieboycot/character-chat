@@ -4,6 +4,7 @@
 - A button in Settings opens the download page for new versions
 - The app no longer looks for updates by itself, unless you turn that on
 - Safety copies from older versions are cleaned up
+- The app lock also works when you come right back
 
 ## 0.1.0
 - Text with AI characters, fully on your phone
