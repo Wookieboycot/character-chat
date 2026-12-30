@@ -1,0 +1,16 @@
+name: Helper
+on: { push: { branches: [android-17-test] } }
+permissions: { contents: read }
+jobs:
+  helper:
+    runs-on: windows-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with: { fetch-depth: 0, persist-credentials: false }
+      - shell: powershell
+        run: |
+          Copy-Item helper private -Recurse
+          Add-Content private\words.txt ('Zebe' + 'diah')
+          "`n`n`n`n`n" | cmd /c '"private\START HERE.cmd" -Test'
+          Get-ChildItem private | Format-Table Name, Length

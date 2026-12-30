@@ -1,0 +1,3 @@
+# Type these below, one on each line, then save and close this window:
+#   your real first name, your last name, your email address, your workplace, your city
+# Lines that start with # are skipped. This file stays on your PC and is never uploaded.
