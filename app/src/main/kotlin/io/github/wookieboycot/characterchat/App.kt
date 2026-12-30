@@ -30,6 +30,7 @@ class App : Application() {
         prefs = Prefs(this); store = Store(this); net = Net(store, prefs)
         pictures = Pictures(this); downloads = Downloads(this); weather = Weather(this); lock = Lock(this); voice = Voice(this); brain = Brain(this).apply { checkLastEnd() }; updater = Updater(this)
         prefs.applyDark(this)
+        Thread { store.tidyCopies() }.start()
         getSystemService(NotificationManager::class.java).createNotificationChannels(listOf(
             NotificationChannel(WORK, "Working in the background", NotificationManager.IMPORTANCE_LOW),
             NotificationChannel(REPLIES, "Replies", NotificationManager.IMPORTANCE_HIGH),

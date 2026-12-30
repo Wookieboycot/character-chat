@@ -125,6 +125,8 @@ class Updater(private val app: App) {
 
     companion object {
         const val PAGE = "https://github.com/Wookieboycot/character-chat"
+        /** Every tested build, newest first. */
+        const val BUILDS = "$PAGE/actions/workflows/check.yml?query=branch%3Amain+is%3Asuccess"
         private const val DAY = 24 * 3600_000L
 
         /** Why a downloaded update can't be trusted, or null when it can. */

@@ -1,5 +1,10 @@
 # Changes
 
+## 0.1.1
+- A button in Settings opens the download page for new versions
+- The app no longer looks for updates by itself, unless you turn that on
+- Safety copies from older versions are cleaned up
+
 ## 0.1.0
 - Text with AI characters, fully on your phone
 - Make characters from a few questions, or import character cards

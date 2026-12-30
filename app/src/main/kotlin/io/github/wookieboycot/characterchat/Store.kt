@@ -85,6 +85,12 @@ class Store(private val context: Context) : SQLiteOpenHelper(context, FILE, null
         }
     }
 
+    /** An update leaves a copy of the chats from before it. Only the newest one is kept, and only for a month. */
+    fun tidyCopies() {
+        val all = context.noBackupFilesDir.listFiles { f -> Regex("chats-before-\\d+\\.db").matches(f.name) }?.sortedByDescending { it.lastModified() } ?: return
+        all.forEachIndexed { i, f -> if (i > 0 || System.currentTimeMillis() - f.lastModified() > 30 * Around.DAY) f.delete() }
+    }
+
     // ---- waiting notifications ----
 
     fun notices(person: Long): List<Notice> = readableDatabase.rawQuery("SELECT id, app, name, title, text, time, count, told, now FROM notice WHERE person = ? ORDER BY time", arrayOf("$person")).use { c ->

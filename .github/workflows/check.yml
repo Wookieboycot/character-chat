@@ -2,7 +2,8 @@ name: Check
 on:
   push: { branches: [main] }
   pull_request:
-  schedule: [{ cron: "17 9 * * 1" }]
+  # The key that lets a new test app replace an older one is forgotten after a week without a build.
+  schedule: [{ cron: "17 9 * * 1,4" }]
 permissions: { contents: read }
 concurrency: { group: "check-${{ github.ref }}", cancel-in-progress: true }
 env: { TZ: UTC }

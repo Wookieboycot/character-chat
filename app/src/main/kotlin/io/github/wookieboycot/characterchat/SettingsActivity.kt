@@ -57,8 +57,9 @@ class SettingsActivity : Activity() {
         form.switch("Offline", "Blocks every connection this app can make", { app.prefs.offline }) { app.prefs.offline = it; app.changed() }
         form.link("See every connection") { startActivity(Intent(this, LogActivity::class.java)) }
 
-        form.title("Updates", "This is version ${app.updater.current.versionName}.")
-        form.switch("Check when I open the app", "Once a day at most", { app.prefs.autoUpdate }) { app.prefs.autoUpdate = it }
+        form.title("Updates", "This is version ${app.updater.current.versionName}. Installing a newer one replaces it, and your chats, memories and models stay.")
+        form.link("Open the download page", { "In your browser. Pick the newest build, then test-app" }) { runCatching { startActivity(Intent(Intent.ACTION_VIEW, android.net.Uri.parse(Updater.BUILDS))) }.onFailure { tell("No browser could open the page.") } }
+        form.switch("Look for finished releases", "Once a day at most, when you open the app", { app.prefs.autoUpdate }) { app.prefs.autoUpdate = it }
         updateRow()
 
         form.link("Licenses", { "The AI engine, models and weather" }) { tell(assets.open("licenses.txt").use { String(it.readBytes()) }) }

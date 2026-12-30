@@ -9,7 +9,7 @@ class Prefs(context: Context) {
     private val p: SharedPreferences = context.getSharedPreferences("settings", Context.MODE_PRIVATE)
     var model: String? by text("model")
     var offline: Boolean by flag("offline", false)
-    var autoUpdate: Boolean by flag("autoUpdate", true)
+    var autoUpdate: Boolean by flag("autoUpdate", false)
     var lastUpdateCheck: Long
         get() = p.getLong("lastUpdateCheck", 0)
         set(v) = p.edit().putLong("lastUpdateCheck", v).apply()
