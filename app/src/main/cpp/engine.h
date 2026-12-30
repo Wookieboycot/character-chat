@@ -30,7 +30,7 @@ public:
     std::string load(const std::string & path, int n_ctx, int threads, bool own_copy, const std::function<bool(float)> & progress);
     int count(const std::string & text) const;
     int context_size() const;
-    void set_threads(int threads);
+    void set_threads(int write, int read);
     void cancel() { cancelled = true; }
     void forget(); // drops the processed text, for tests
     // on_piece gets raw bytes, which can end in the middle of a character. Returning false ends the reply.

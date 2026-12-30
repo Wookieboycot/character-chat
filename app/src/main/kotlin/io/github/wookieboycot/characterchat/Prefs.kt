@@ -93,7 +93,8 @@ class Prefs(context: Context) {
 
     /** 0 until a speed test picks one. */
     fun threads(model: Model) = p.getInt("threads-${model.id}", 0)
-    fun setThreads(model: Model, n: Int) = p.edit().putInt("threads-${model.id}", n).apply()
+    fun readThreads(model: Model) = p.getInt("read-threads-${model.id}", 0)
+    fun setThreads(model: Model, write: Int, read: Int) = p.edit().putInt("threads-${model.id}", write).putInt("read-threads-${model.id}", read).apply()
 
     private fun words(key: String) = object : kotlin.properties.ReadWriteProperty<Prefs, String> {
         override fun getValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>) = p.getString(key, null) ?: ""

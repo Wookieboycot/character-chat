@@ -46,8 +46,9 @@ class SpeedActivity : Activity() {
                     enable(true)
                     if (r == null) { step.text = why; return@runOnUiThread }
                     val best = r.rows.maxByOrNull { it.writePerSecond }
-                    if (best != null) app.prefs.setThreads(m, best.threads)
-                    step.text = if (best == null) "The test didn't finish" else "Done. ${m.name} now uses ${best.threads} cores"
+                    val reads = r.rows.maxByOrNull { it.readPerSecond }
+                    if (best != null && reads != null) app.prefs.setThreads(m, best.threads, reads.threads)
+                    step.text = if (best == null) "The test didn't finish" else "Done. ${m.name} now writes with ${best.threads} cores and reads with ${reads?.threads}"
                     result.text = report(r) + (if (result.text.isEmpty()) "" else "\n\n${result.text}")
                     copy.visibility = View.VISIBLE
                 } }

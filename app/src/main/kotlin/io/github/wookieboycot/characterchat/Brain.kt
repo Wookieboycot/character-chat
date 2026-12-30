@@ -66,6 +66,9 @@ class Brain(private val app: App) {
         return app.prefs.threads(m).takeIf { it in 1..cores } ?: (cores - 2).coerceIn(2, 6)
     }
 
+    /** Reading gains more from extra cores than writing does, so it has its own number. */
+    private fun readThreads(m: Model) = app.prefs.readThreads(m).takeIf { it in 1..Runtime.getRuntime().availableProcessors() } ?: threads(m)
+
     // ---- deciding when to reply ----
 
     fun saving(): Boolean {
@@ -225,6 +228,7 @@ class Brain(private val app: App) {
             set(if (stopping) BrainState.Off else BrainState.Problem("$problem. Tap to try again"))
             return false
         }
+        NativeEngine.setThreads(h, threads(m), readThreads(m))
         handle = h; running = h; loaded = m
         app.prefs.inMemory = m.id
         return true
@@ -460,7 +464,7 @@ class Brain(private val app: App) {
             for (n in listOf(2, 4, 6, 8).filter { it <= cores }) {
                 if (stopping) break
                 onStep("Testing with $n processor cores…")
-                NativeEngine.setThreads(handle, n); NativeEngine.forget(handle)
+                NativeEngine.setThreads(handle, n, n); NativeEngine.forget(handle)
                 val s = DoubleArray(6)
                 val problem = generate(m, prompt, 48, 1, s, false) { !stopping }
                 if (problem.isNotEmpty()) break

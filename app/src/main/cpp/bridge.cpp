@@ -1,6 +1,7 @@
 #include <jni.h>
 #include <string>
 #include "engine.h"
+#include "memory.h"
 
 #define JNI(ret, name) extern "C" JNIEXPORT ret JNICALL Java_io_github_wookieboycot_characterchat_NativeEngine_##name
 
@@ -12,10 +13,10 @@ static std::string bytes(JNIEnv * env, jbyteArray a) {
 static Engine * of(jlong h) { return reinterpret_cast<Engine *>(h); }
 
 JNI(jlong, create)(JNIEnv *, jobject) { return reinterpret_cast<jlong>(new Engine()); }
-JNI(void, destroy)(JNIEnv *, jobject, jlong h) { delete of(h); }
+JNI(void, destroy)(JNIEnv *, jobject, jlong h) { delete of(h); give_back_memory(); }
 JNI(void, cancel)(JNIEnv *, jobject, jlong h) { of(h)->cancel(); }
 JNI(void, forget)(JNIEnv *, jobject, jlong h) { of(h)->forget(); }
-JNI(void, setThreads)(JNIEnv *, jobject, jlong h, jint n) { of(h)->set_threads(n); }
+JNI(void, setThreads)(JNIEnv *, jobject, jlong h, jint write, jint read) { of(h)->set_threads(write, read); }
 JNI(jint, count)(JNIEnv * env, jobject, jlong h, jbyteArray text) { return of(h)->count(bytes(env, text)); }
 
 JNI(jstring, load)(JNIEnv * env, jobject, jlong h, jbyteArray path, jint ctx, jint threads, jboolean ownCopy, jobject listener) {

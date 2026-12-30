@@ -1,5 +1,9 @@
 # Changes
 
+## 0.1.2
+- Unloading Qwen gives all of its RAM back
+- The speed test picks the best number of cores for reading and writing separately
+
 ## 0.1.1
 - A button in Settings opens the download page for new versions
 - The app no longer looks for updates by itself, unless you turn that on

@@ -63,7 +63,7 @@ std::vector<llama_token> Engine::tokenize(const std::string & text) const {
 
 int Engine::count(const std::string & text) const { return (int) tokenize(text).size(); }
 int Engine::context_size() const { return (int) llama_n_ctx(ctx); }
-void Engine::set_threads(int threads) { llama_set_n_threads(ctx, threads, threads); }
+void Engine::set_threads(int write, int read) { llama_set_n_threads(ctx, write, read); }
 void Engine::forget() { llama_memory_clear(llama_get_memory(ctx), true); past.clear(); checkpoints.clear(); }
 
 // 0 when it worked.

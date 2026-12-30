@@ -1,5 +1,6 @@
 // Runs the engine on a computer with a tiny model. Usage: engine_test <model.gguf> <end-of-turn text>
 #include "../app/src/main/cpp/engine.h"
+#include "../app/src/main/cpp/memory.h"
 #include <cstdio>
 #include <cstdlib>
 #define CHECK(x) do { if (!(x)) { printf("FAILED line %d: %s\n", __LINE__, #x); exit(1); } } while (0)
@@ -7,6 +8,10 @@
 int main(int, char ** v) {
     { Engine bad; CHECK(!bad.load("/nowhere.gguf", 512, 2, true, [](float) { return true; }).empty()); }
     { Engine e; CHECK(!e.load(v[1], 512, 2, true, [](float) { return false; }).empty()); }
+    // Unloading gives everything back, also after a load that was stopped.
+    CHECK(big_memory() == 0);
+    { Engine e; CHECK(e.load(v[1], 1024, 2, true, [](float) { return true; }).empty()); CHECK(big_memory() > 0); e.set_threads(1, 2); }
+    CHECK(big_memory() == 0);
     Engine e;
     CHECK(e.load(v[1], 1024, 2, atoi(v[4]) != 0, [](float) { return true; }).empty());
     CHECK(e.count(v[2]) == 1); // the turn marker is one special token, not plain text

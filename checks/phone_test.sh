@@ -41,7 +41,7 @@ adb push tiny.gguf /data/local/tmp/tiny.gguf > /dev/null; adb shell chmod 644 /d
 adb shell run-as $app sh -c "'mkdir -p no_backup/models && cp /data/local/tmp/tiny.gguf no_backup/models/qwen-4b.gguf'"
 settings "how=NOW;most=1;combine=1"
 adb shell cmd connectivity airplane-mode enable || echo "(no airplane mode here)"
-open_app; wait_for Chats 20; tap content-desc "Mia[^\"]*"; wait_for "resting until you text" 30
+open_app; wait_for Chats 20; tap content-desc "Mia[^\"]*"; wait_for "resting until you text" 30; empty=$(ram)
 tap class android.widget.EditText; sleep 1; adb shell input text "hey%sare%syou%sup"
 tap content-desc Send; wait_for '"online"' 90; sleep 1; back; shot 2-chat
 loaded=$(ram)
@@ -76,7 +76,8 @@ tap content-desc Settings; wait_for "AI model" 15; shot 10-settings; back
 adb shell cmd uimode night yes; sleep 4; wait_for Chats 20; tap text Mia; wait_for "Mia" 15; shot 11-dark
 
 adb shell input keyevent KEYCODE_HOME; sleep 6
-after=$(ram); echo "RAM: $loaded KB loaded, $after KB after leaving"
+after=$(ram); echo "RAM: $loaded KB loaded, $after KB after leaving, $empty KB before the first load"
+[ "$after" -lt $((empty + 40000)) ] || fail "Some of the model's memory was kept"
 [ "$after" -lt "$loaded" ] || fail "The memory wasn't given back"
 
 # A reply that is due while the app is closed and its process is gone.

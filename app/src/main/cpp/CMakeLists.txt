@@ -20,5 +20,6 @@ get_filename_component(ROOT ${CMAKE_CURRENT_LIST_DIR}/../../../.. ABSOLUTE)
 add_compile_options(-ffile-prefix-map=${ROOT}=.)
 
 add_subdirectory(${CMAKE_CURRENT_LIST_DIR}/../../../../third_party/llama.cpp llama EXCLUDE_FROM_ALL)
-add_library(characterchat SHARED engine.cpp bridge.cpp)
+add_library(characterchat SHARED engine.cpp bridge.cpp memory.cpp)
+target_link_options(characterchat PRIVATE -Wl,--wrap=ggml_aligned_malloc,--wrap=ggml_aligned_free)
 target_link_libraries(characterchat PRIVATE llama)

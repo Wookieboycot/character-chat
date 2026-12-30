@@ -10,7 +10,7 @@ object NativeEngine {
     external fun destroy(handle: Long)
     external fun cancel(handle: Long)
     external fun forget(handle: Long)
-    external fun setThreads(handle: Long, threads: Int)
+    external fun setThreads(handle: Long, write: Int, read: Int)
     external fun count(handle: Long, text: ByteArray): Int
     external fun load(handle: Long, path: ByteArray, context: Int, threads: Int, ownCopy: Boolean, listener: Progress): String
     external fun generate(
