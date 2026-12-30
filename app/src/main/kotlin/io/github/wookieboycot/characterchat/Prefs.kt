@@ -85,10 +85,16 @@ class Prefs(context: Context) {
         get() = Background.load(p.getString("background", null))
         set(v) = p.edit().putString("background", v.save()).apply()
 
-    fun forBackup(): Map<String, String> = listOf("timing", "saverTiming", "quiet", "background").mapNotNull { k -> p.getString(k, null)?.let { k to it } }.toMap() + ("saverBelow" to "$saverBelow")
+    fun forBackup(): Map<String, String> = listOf("timing", "saverTiming", "quiet", "background").mapNotNull { k -> p.getString(k, null)?.let { k to it } }.toMap() + ("saverBelow" to "$saverBelow") +
+        p.all.filterKeys { it in KEPT }.mapNotNull { (k, v) -> kept(v)?.let { "more.$k" to it } }
     fun fromBackup(m: Map<String, String>) {
         Timing.load(m["timing"])?.let { timing = it }; Timing.load(m["saverTiming"])?.let { saverTiming = it }; Quiet.load(m["quiet"])?.let { quiet = it }
         m["background"]?.let { background = Background.load(it) }; m["saverBelow"]?.toIntOrNull()?.let { saverBelow = it }
+        val e = p.edit()
+        for ((name, type) in KEPT) when (val v = unpack(m["more.$name"], type)) { is Boolean -> e.putBoolean(name, v); is Int -> e.putInt(name, v); is String -> e.putString(name, v); is Set<*> -> e.putStringSet(name, v.map { it.toString() }.toSet()) }
+        e.commit()
+        // Setting them once more keeps every number inside its limits.
+        unloadMinutes = unloadMinutes; lockAfter = lockAfter; dark = dark; forgetNotices = forgetNotices; forgetWeather = forgetWeather; queueMost = queueMost
     }
 
     /** 0 until a speed test picks one. */
@@ -111,5 +117,21 @@ class Prefs(context: Context) {
     private fun text(key: String) = object : kotlin.properties.ReadWriteProperty<Prefs, String?> {
         override fun getValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>) = p.getString(key, null)
         override fun setValue(thisRef: Prefs, property: kotlin.reflect.KProperty<*>, value: String?) = p.edit().putString(key, value).apply()
+    }
+
+    companion object {
+        /** The other settings that go into a backup, and what kind they are. What only makes sense on one phone stays out. */
+        val KEPT = mapOf("model" to 's', "offline" to 'b', "autoUpdate" to 'b', "unload" to 's', "unloadMinutes" to 'i', "lightWhenClosed" to 'b', "lock" to 'b', "lockAfter" to 'i', "dark" to 'i', "black" to 'b',
+            "coolOnly" to 'b', "games" to 'l', "weatherFrom" to 's', "weatherApp" to 's', "city" to 's', "cityAt" to 's', "birthday" to 's', "forgetNotices" to 'i', "forgetWeather" to 'i', "queueMost" to 'i')
+
+        fun kept(v: Any?): String? = when (v) { is Boolean, is Int, is String -> v.toString(); is Set<*> -> v.joinToString("\n"); else -> null }
+        /** Null for anything that isn't what it should be. */
+        fun unpack(t: String?, type: Char): Any? = when {
+            t == null || t.length > 20_000 -> null
+            type == 'b' -> t.toBooleanStrictOrNull()
+            type == 'i' -> t.toIntOrNull()
+            type == 'l' -> t.split('\n').filter { Regex("[\\w.]+").matches(it) }.toSet()
+            else -> t.take(200)
+        }
     }
 }

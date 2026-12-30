@@ -71,6 +71,7 @@ object Backups {
             }
             File(work, "pictures").listFiles()?.forEach { it.copyTo(app.pictures.file(it.name), true) }
             app.prefs.fromBackup(settings)
+            app.main.post { app.prefs.applyDark(app) }
         } finally { work.deleteRecursively() }
     }
 

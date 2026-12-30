@@ -343,4 +343,9 @@ class LogicTest {
         assertEquals(null, r()); assertTrue("different app" in r(same = false)!!); assertTrue("newer" in r(new = 100, promised = 100)!!); assertTrue("newer" in r(new = 99, promised = 99)!!); assertTrue("newer" in r(new = 102)!!)
         assertTrue("different key" in r(a = setOf("x"))!!); assertTrue("different key" in r(a = emptySet())!!); assertTrue("different key" in r(a = emptySet(), b = emptySet())!!); assertTrue("different key" in r(a = setOf("k", "x"))!!)
     }
+
+    @Test fun settingsInABackup() {
+        for ((v, type) in listOf(true to 'b', 42 to 'i', "12-25" to 's', setOf("com.a.b", "org.c") to 'l')) assertEquals(v, Prefs.unpack(Prefs.kept(v), type))
+        assertEquals(null, Prefs.unpack("maybe", 'b')); assertEquals(null, Prefs.unpack("x", 'i')); assertEquals(null, Prefs.unpack(null, 's')); assertEquals(emptySet<String>(), Prefs.unpack("no spaces allowed", 'l')); assertEquals(null, Prefs.kept(3L))
+    }
 }

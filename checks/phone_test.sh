@@ -113,6 +113,20 @@ adb shell input keyevent KEYCODE_HOME; sleep 2; open_app; sleep 3; if ui | grep 
 back; back; sleep 1; open_app; sleep 3; shot 15-locked; if ui | grep -q "New character"; then fail "Going back got around the lock"; fi
 adb shell locksettings clear --old 1234
 
+# A backup, brought back on a phone where the app starts from nothing.
+adb shell am force-stop $app; settings "how=NOW;most=1;combine=1" '<int name="dark" value="1" /><boolean name="black" value="true" /><string name="birthday">3-14</string>'
+secret() { tap content-desc "Password"; sleep 1; adb shell input text "testpassword"; if [ "$1" = twice ]; then tap content-desc "Password again"; sleep 1; adb shell input text "testpassword"; fi; adb shell input keyevent KEYCODE_ESCAPE; sleep 1; tap text "(Continue|CONTINUE)"; }
+open_app; wait_for Chats 20; tap content-desc Settings; wait_for "AI model" 15; find text "Save a backup"; tap text "Save a backup"; secret twice
+sleep 4; shot 16-save-backup; tap text "(Save|SAVE)"; wait_for "Your backup is saved" 60; shot 17-backup-saved
+adb shell pm clear $app; open_app; wait_for Chats 30; if ui | grep -q "Captain Rye"; then fail "The app wasn't empty"; fi
+tap content-desc Settings; wait_for "AI model" 15; find text "Bring back a backup"; tap text "Bring back a backup"; sleep 4
+if ! ui | grep -q 'text="character-chat-'; then tap content-desc "Show roots"; sleep 2; tap text "Downloads"; sleep 3; fi
+shot 18-pick-backup; tap text "character-chat-[^\"]*"; wait_for "This replaces the chats" 15; tap text "(Continue|CONTINUE)"; sleep 2; secret once
+wait_for "Captain Rye" 60; sleep 3; shot 19-restored
+[ "$(convert screens/19-restored.png -crop 1x1+540+1500 -depth 8 -format "%[hex:p{0,0}]" info: | cut -c1-6)" = 000000 ] || fail "The settings didn't come back"
+tap text Mia; wait_for "Text message" 15; tap content-desc "Open character"; wait_for "How they act" 15; find text "What they remember"; tap text "What they remember"; wait_for "Wants to be called Sam" 15; back; back; back
+tap content-desc Settings; wait_for "AI model" 15; tap text "Weather and phone info"; wait_for "March 14" 15
+
 adb logcat -d | grep -A15 "FATAL EXCEPTION" && fail "The app crashed" || true
 if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 37 ]; then
   adb shell am memory-limiter status | head -20

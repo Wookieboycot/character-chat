@@ -1,5 +1,8 @@
 # Changes
 
+## 0.1.3
+- Backups now hold all your settings, such as your birthday, city, games, app lock and dark mode
+
 ## 0.1.2
 - Unloading Qwen gives its RAM back
 - Switching between the models no longer says there isn't enough RAM when there is
