@@ -1,7 +1,8 @@
 # Changes
 
 ## 0.1.2
-- Unloading Qwen gives all of its RAM back
+- Unloading Qwen gives its RAM back
+- Switching between the models no longer says there isn't enough RAM when there is
 - The speed test picks the best number of cores for reading and writing separately
 
 ## 0.1.1

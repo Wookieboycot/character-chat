@@ -206,12 +206,19 @@ class Brain(private val app: App) {
 
     private fun load(m: Model, force: Boolean): Boolean {
         if (loaded == m && handle != 0L) return true
+        val switching = handle != 0L
         free()
         NativeEngine.problem?.let { set(BrainState.Problem(it)); return false }
-        val memory = memory()
-        if (!force && (memory.lowMemory || memory.availMem / 1e9 < m.needsFreeGb)) {
+        // Android can drop the parts of a model that is read from its file and read them again, so that needs less to be free.
+        val needs = if (ownCopy(m)) m.needsFreeGb else m.needsFreeGb - 1
+        fun short(i: ActivityManager.MemoryInfo) = i.lowMemory || i.availMem / 1e9 < needs
+        var memory = memory()
+        // The model from before was only just let go, and it takes a moment until that counts as free.
+        var tries = if (force) 0 else if (switching) 12 else 4
+        while (short(memory) && tries-- > 0 && !stopping) { Thread.sleep(300); memory = memory() }
+        if (!force && short(memory)) {
             val other = if (m == Models.stheno && app.downloads.ready(Models.qwen)) " or switch to Qwen3.5 4B" else ""
-            set(BrainState.Problem("Only %.1f GB of RAM is free, and %s needs about %.1f GB. Close some apps%s, or tap to try anyway".format(memory.availMem / 1e9, m.name, m.needsFreeGb, other)))
+            set(BrainState.Problem("Only %.1f GB of RAM is free, and %s needs about %.1f GB. Close some apps%s, or tap to try anyway".format(memory.availMem / 1e9, m.name, needs, other)))
             return false
         }
         set(BrainState.Loading(0f))
