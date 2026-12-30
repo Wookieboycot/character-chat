@@ -19,7 +19,7 @@ tap() { # waits until it is there, and until it stops moving
   [ -n "$b" ] || fail "$2 isn't on the screen"; set -- $b; adb shell input tap $((($1 + $3) / 2)) $((($2 + $4) / 2))
 }
 # Scrolls down until something is on the screen.
-find() { for _ in 1 2 3 4 5 6 7 8; do if ui | grep -qE "$1=\"$2\""; then return; fi; adb shell input swipe 500 1900 500 1300 250; sleep 1; done; fail "$2 is nowhere on the page"; }
+find() { for _ in $(seq 1 18); do if ui | grep -qE "$1=\"$2\""; then return; fi; adb shell input swipe 500 1900 500 1300 250; sleep 1; done; fail "$2 is nowhere on the page"; }
 ram() { adb shell dumpsys meminfo $app | grep -m1 "TOTAL PSS" | awk '{print $3}'; }
 
 # The home screen of a freshly started test phone often freezes for a moment. Its message would cover the app.
@@ -126,7 +126,8 @@ wait_for "Captain Rye" 60; sleep 3; shot 19-restored
 [ "$(convert screens/19-restored.png -crop 1x1+540+1500 -depth 8 -format "%[hex:p{0,0}]" info: | cut -c1-6)" = 000000 ] || fail "The settings didn't come back"
 tap text Mia; wait_for "Text message" 15; tap content-desc "Open character"; wait_for "How they act" 15; find text "What they remember"; tap text "What they remember"; wait_for "Wants to be called Sam" 15; back; back; back
 tap content-desc Settings; wait_for "AI model" 15; tap text "Weather and phone info"; wait_for "March 14" 15
-# Clearing the app also removed the model, and the last part needs it.
+# Clearing the app also removed the model and the permission for notifications, and the last part needs both.
+adb shell pm grant $app android.permission.POST_NOTIFICATIONS
 adb shell run-as $app sh -c "'mkdir -p no_backup/models && cp /data/local/tmp/tiny.gguf no_backup/models/qwen-4b.gguf'"
 
 adb logcat -d | grep -A15 "FATAL EXCEPTION" && fail "The app crashed" || true
