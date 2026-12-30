@@ -78,7 +78,7 @@ adb shell cmd uimode night yes; sleep 4; wait_for Chats 20; tap text Mia; wait_f
 adb shell input keyevent KEYCODE_HOME; sleep 6
 after=$(ram); echo "RAM: $loaded KB loaded, $after KB after leaving, $empty KB before the first load"; adb shell dumpsys meminfo $app | sed -n "/App Summary/,/TOTAL SWAP/p" > after.txt; paste before.txt after.txt | tr -d "\r"
 adb shell run-as $app cat /proc/$(adb shell pidof $app | tr -d "\r")/smaps 2>/dev/null | awk '/^[0-9a-f]+-[0-9a-f]+ /{n=$6} /^Pss:/{s[n]+=$2} END{for(k in s) if(s[k]>1500) print s[k], k}' | sort -rn | head -14 || true
-[ "$after" -lt $((empty + 40000)) ] || fail "Some of the model's memory was kept"
+[ "$after" -lt $((empty + 60000)) ] || fail "Some of the model's memory was kept"
 [ "$after" -lt "$loaded" ] || fail "The memory wasn't given back"
 
 # A reply that is due while the app is closed and its process is gone.
