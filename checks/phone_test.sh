@@ -126,6 +126,8 @@ wait_for "Captain Rye" 60; sleep 3; shot 19-restored
 [ "$(convert screens/19-restored.png -crop 1x1+540+1500 -depth 8 -format "%[hex:p{0,0}]" info: | cut -c1-6)" = 000000 ] || fail "The settings didn't come back"
 tap text Mia; wait_for "Text message" 15; tap content-desc "Open character"; wait_for "How they act" 15; find text "What they remember"; tap text "What they remember"; wait_for "Wants to be called Sam" 15; back; back; back
 tap content-desc Settings; wait_for "AI model" 15; tap text "Weather and phone info"; wait_for "March 14" 15
+# Clearing the app also removed the model, and the last part needs it.
+adb shell run-as $app sh -c "'mkdir -p no_backup/models && cp /data/local/tmp/tiny.gguf no_backup/models/qwen-4b.gguf'"
 
 adb logcat -d | grep -A15 "FATAL EXCEPTION" && fail "The app crashed" || true
 if [ "$(adb shell getprop ro.build.version.sdk | tr -d '\r')" -ge 37 ]; then
